@@ -1,0 +1,29 @@
+
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+
+.vs/
+.vscode/
+.idea/
+
+.gradle/
+ExportedObj/
+
+# Crash reports
+sysinfo.txt
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Generated IDE files
+*.csproj
+*.sln
+*.suo
+*.user
+*.tmp

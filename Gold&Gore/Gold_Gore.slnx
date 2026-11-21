@@ -1,2 +1,5 @@
 ﻿<Solution>
+  <Project Path="GoldAndGore.Runtime.csproj" />
+  <Project Path="GoldAndGore.Tests.EditMode.csproj" />
+  <Project Path="GoldAndGore.Editor.csproj" />
 </Solution>

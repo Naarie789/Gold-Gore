@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c44d2c187d116584cbaa41342cd87639, type: 3}
+  m_Name: Enemy_Queen_Elite
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Enemies.EnemyDefinition
+  _archetypeId: queen_elite
+  _displayName: Crimson Queen
+  _category: 3
+  _visualPrefab: {fileID: 919132149155446097, guid: 99c63c15e040961488778cf1309914e7, type: 3}
+  _baseHealth: 130
+  _baseArmor: 30
+  _baseDamage: 18
+  _baseArmorPenetration: 0
+  _baseAttackSpeed: 1
+  _baseCriticalChance: 0
+  _baseCriticalDamage: 1.5
+  _baseMovementSpeed: 4.5
+  _attackRange: 1.85
+  _stoppingDistance: 1.45
+  _attackWindupDuration: 0.35
+  _attackActiveDuration: 0.15
+  _attackRecoveryDuration: 0.65
+  _turnSpeedDegreesPerSecond: 360
+  _baseGoldReward: 40

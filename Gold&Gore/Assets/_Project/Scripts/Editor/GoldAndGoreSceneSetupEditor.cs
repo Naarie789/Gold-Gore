@@ -1,0 +1,474 @@
+using System.Collections.Generic;
+using GoldAndGore.Combat;
+using GoldAndGore.Core;
+using GoldAndGore.Enemies;
+using GoldAndGore.Gambling;
+using GoldAndGore.Player;
+using GoldAndGore.Presentation;
+using GoldAndGore.Stats;
+using GoldAndGore.Waves;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace GoldAndGore.Editor
+{
+    /// <summary>
+    /// One-click Editor utility that generates the default ScriptableObject data assets
+    /// (linked to Rio, LongSword.001, and Free Medieval 3D People Low Poly Pack)
+    /// and wires the active Arena scene (such as Slavica Free 2022 Version) for immediate playtesting.
+    /// </summary>
+    public static class GoldAndGoreSceneSetupEditor
+    {
+        private const string DataFolder = "Assets/_Project/Data";
+        private const string Slavica2022ScenePath = "Assets/EmaceArt/Slavic World Free/Scene/Slavica Free 2022 Version.unity";
+
+        [MenuItem("Gold & Gore/Open & Setup Slavica Free 2022 Arena")]
+        public static void OpenAndSetupSlavica2022Arena()
+        {
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            {
+                EditorSceneManager.OpenScene(Slavica2022ScenePath, OpenSceneMode.Single);
+                SetupArenaSceneAndAssets();
+            }
+        }
+
+        [MenuItem("Gold & Gore/Setup Arena Scene & Default Data Assets")]
+        public static void SetupArenaSceneAndAssets()
+        {
+            EnsureFolderExists("Assets/_Project");
+            EnsureFolderExists(DataFolder);
+
+            // 1. Create or load default ScriptableObject assets
+            EntityStatsDefinition playerStats = CreateOrLoadAsset<EntityStatsDefinition>(
+                $"{DataFolder}/PlayerStatsDefinition.asset",
+                () => EntityStatsDefinition.CreateRuntimeDefault(allowBelowBase: true));
+
+            EnsureStartingHealthRegenOnPlayerStats(playerStats, 1.5f);
+
+            GameObject longswordPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/VertexModeler/LowpolyMedievalWeaponPack/Prefab/LongSword.001.prefab");
+
+            WeaponDefinition longswordWeapon = CreateOrLoadAsset<WeaponDefinition>(
+                $"{DataFolder}/LongswordWeapon.asset",
+                () => WeaponDefinition.CreateRuntimeDefault("Knight's Longsword", bonusBaseDamage: 15f));
+
+            AssignPrivateReference(longswordWeapon, "_visualPrefab", longswordPrefab);
+
+            GamblingConfig gamblingConfig = CreateOrLoadAsset<GamblingConfig>(
+                $"{DataFolder}/GamblingConfig.asset",
+                () => GamblingConfig.CreateRuntimeDefault(requireIntermissionState: true));
+
+            EnemyDefinition peasantDef = CreateOrUpdateEnemyAsset(
+                $"{DataFolder}/Enemy_Peasant.asset",
+                "peasant_basic",
+                "Mad Peasant",
+                EnemyArchetypeCategory.Basic,
+                "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/peasant_1.fbx",
+                baseHealth: 40f,
+                baseDamage: 8f,
+                baseArmor: 5f,
+                baseMoveSpeed: 4.2f,
+                baseGold: 12);
+
+            EnemyDefinition fastCitizenDef = CreateOrUpdateEnemyAsset(
+                $"{DataFolder}/Enemy_CityDweller_Fast.asset",
+                "city_dweller_fast",
+                "Frenzied Townsman",
+                EnemyArchetypeCategory.Fast,
+                "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/city_dwellers_1.fbx",
+                baseHealth: 30f,
+                baseDamage: 7f,
+                baseArmor: 2f,
+                baseMoveSpeed: 5.8f,
+                baseGold: 14);
+
+            EnemyDefinition tankNobleDef = CreateOrUpdateEnemyAsset(
+                $"{DataFolder}/Enemy_RichCitizen_Tank.asset",
+                "rich_citizen_tank",
+                "Gilded Brute",
+                EnemyArchetypeCategory.Tank,
+                "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/rich_citizzens_1.fbx",
+                baseHealth: 85f,
+                baseDamage: 13f,
+                baseArmor: 22f,
+                baseMoveSpeed: 3.2f,
+                baseGold: 22);
+
+            EnemyDefinition eliteQueenDef = CreateOrUpdateEnemyAsset(
+                $"{DataFolder}/Enemy_Queen_Elite.asset",
+                "queen_elite",
+                "Crimson Queen",
+                EnemyArchetypeCategory.Elite,
+                "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/queen.fbx",
+                baseHealth: 130f,
+                baseDamage: 18f,
+                baseArmor: 30f,
+                baseMoveSpeed: 4.5f,
+                baseGold: 40);
+
+            EnemyDefinition bossKingDef = CreateOrUpdateEnemyAsset(
+                $"{DataFolder}/Enemy_King_Boss.asset",
+                "king_boss",
+                "Usurper King",
+                EnemyArchetypeCategory.Boss,
+                "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/king.fbx",
+                baseHealth: 260f,
+                baseDamage: 26f,
+                baseArmor: 45f,
+                baseMoveSpeed: 4.0f,
+                baseGold: 100);
+
+            WaveProgressionConfig waveConfig = CreateOrLoadAsset<WaveProgressionConfig>(
+                $"{DataFolder}/WaveProgressionConfig.asset",
+                () => WaveProgressionConfig.CreateRuntimeDefault(peasantDef));
+
+            var roster = new List<WaveArchetypeEntry>
+            {
+                new WaveArchetypeEntry(peasantDef, unlockWave: 1, selectionWeight: 20, isBoss: false),
+                new WaveArchetypeEntry(fastCitizenDef, unlockWave: 4, selectionWeight: 14, isBoss: false),
+                new WaveArchetypeEntry(tankNobleDef, unlockWave: 10, selectionWeight: 10, isBoss: false),
+                new WaveArchetypeEntry(eliteQueenDef, unlockWave: 20, selectionWeight: 5, isBoss: false),
+                new WaveArchetypeEntry(bossKingDef, unlockWave: 10, selectionWeight: 1, isBoss: true)
+            };
+            AssignPrivateList(waveConfig, "_archetypeRoster", roster);
+
+            AssetDatabase.SaveAssets();
+
+            // 2. Build or update Arena geometry, Rio player, gambling table prop, and bootstrapper in the active scene
+            SetupSceneObjects(playerStats, longswordWeapon, gamblingConfig, waveConfig, peasantDef);
+
+            EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+            Debug.Log("[Gold & Gore] Arena scene and default ScriptableObject assets configured in Assets/_Project/Data.");
+        }
+
+        private static void SetupSceneObjects(
+            EntityStatsDefinition playerStats,
+            WeaponDefinition startingWeapon,
+            GamblingConfig gamblingConfig,
+            WaveProgressionConfig waveConfig,
+            EnemyDefinition fallbackEnemy)
+        {
+            bool hasExistingMapEnvironment = GameObject.Find("Terrain") != null || GameObject.Find("Environments") != null;
+            GameObject floor = GameObject.Find("Arena_Floor");
+
+            if (hasExistingMapEnvironment)
+            {
+                // Remove any artificial white plane in Slavica Free 2022 Version so the natural terrain is used
+                if (floor != null)
+                {
+                    Object.DestroyImmediate(floor);
+                }
+            }
+            else if (floor == null)
+            {
+                floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
+                floor.name = "Arena_Floor";
+                floor.transform.position = Vector3.zero;
+                floor.transform.localScale = new Vector3(4f, 1f, 4f);
+            }
+
+            Vector3 playerBasePos = SnapPositionToGround(new Vector3(0f, 0f, 0f), 0.05f);
+
+            // Center Gambling Table prop scaled to 0.4
+            GameObject tableInstance = GameObject.Find("Arena_GamblingTableProp");
+            if (tableInstance == null)
+            {
+                GameObject tableAsset = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/gambling_table.glb");
+                if (tableAsset != null)
+                {
+                    tableInstance = (GameObject)PrefabUtility.InstantiatePrefab(tableAsset);
+                    tableInstance.name = "Arena_GamblingTableProp";
+                }
+            }
+
+            if (tableInstance != null)
+            {
+                tableInstance.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
+                tableInstance.transform.position = SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
+            }
+
+            // 8 Perimeter Spawn Points snapped to map ground height
+            GameObject spawnRoot = GameObject.Find("Arena_SpawnPoints");
+            if (spawnRoot == null)
+            {
+                spawnRoot = new GameObject("Arena_SpawnPoints");
+            }
+
+            var spawnTransforms = new Transform[8];
+            const float radius = 14f;
+            for (int i = 0; i < 8; i++)
+            {
+                string ptName = $"SpawnPoint_{i + 1}";
+                Transform existing = spawnRoot.transform.Find(ptName);
+                if (existing == null)
+                {
+                    var ptGo = new GameObject(ptName);
+                    ptGo.transform.SetParent(spawnRoot.transform, worldPositionStays: false);
+                    existing = ptGo.transform;
+                }
+
+                float angle = (i / 8f) * Mathf.PI * 2f;
+                Vector3 rawPos = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                Vector3 groundedPos = SnapPositionToGround(rawPos, 0.05f);
+                existing.position = groundedPos;
+
+                Vector3 lookToPlayer = playerBasePos - groundedPos;
+                lookToPlayer.y = 0f;
+                existing.rotation = lookToPlayer.sqrMagnitude > 0.01f
+                    ? Quaternion.LookRotation(lookToPlayer.normalized, Vector3.up)
+                    : Quaternion.identity;
+
+                spawnTransforms[i] = existing;
+            }
+
+            // Player (Rio) in First-Person
+            PlayerActor playerActor = Object.FindAnyObjectByType<PlayerActor>();
+            if (playerActor == null)
+            {
+                GameObject rioPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                    "Assets/Unity Technologies/LowpolyCharacterRio/Prefabs/Rio.prefab");
+
+                GameObject playerGo = rioPrefab != null
+                    ? (GameObject)PrefabUtility.InstantiatePrefab(rioPrefab)
+                    : new GameObject("Rio_Player");
+
+                playerGo.name = "Rio_Player";
+                playerActor = playerGo.GetComponent<PlayerActor>();
+                if (playerActor == null)
+                {
+                    playerActor = playerGo.AddComponent<PlayerActor>();
+                }
+
+                if (playerGo.GetComponent<CharacterAnimatorBridge>() == null)
+                {
+                    playerGo.AddComponent<CharacterAnimatorBridge>();
+                }
+            }
+
+            playerActor.transform.position = playerBasePos;
+
+            // Attach Scene Camera (even if untagged/orthographic as in Slavica Free 2022 Version) to Rio's FirstPersonCameraPivot
+            Transform cameraPivot = playerActor.transform.Find("FirstPersonCameraPivot");
+            if (cameraPivot == null)
+            {
+                var pivotGo = new GameObject("FirstPersonCameraPivot");
+                cameraPivot = pivotGo.transform;
+                cameraPivot.SetParent(playerActor.transform, worldPositionStays: false);
+            }
+
+            cameraPivot.localPosition = new Vector3(0f, 1.6f, 0.12f);
+            cameraPivot.localRotation = Quaternion.identity;
+
+            Camera mainCam = Camera.main != null ? Camera.main : Object.FindAnyObjectByType<Camera>();
+            if (mainCam == null)
+            {
+                var camGo = new GameObject("Main Camera");
+                mainCam = camGo.AddComponent<Camera>();
+                camGo.AddComponent<AudioListener>();
+            }
+
+            mainCam.transform.SetParent(cameraPivot, worldPositionStays: false);
+            mainCam.transform.localPosition = Vector3.zero;
+            mainCam.transform.localRotation = Quaternion.identity;
+            mainCam.transform.localScale = Vector3.one;
+            mainCam.tag = "MainCamera";
+            mainCam.orthographic = false;
+            mainCam.fieldOfView = 72f;
+            mainCam.nearClipPlane = 0.08f;
+
+            FirstPersonCameraController fpCamController = playerActor.GetComponent<FirstPersonCameraController>();
+            if (fpCamController != null)
+            {
+                AssignPrivateReference(fpCamController, "_playerBody", playerActor.transform);
+                AssignPrivateReference(fpCamController, "_cameraPivot", cameraPivot);
+                AssignPrivateReference(fpCamController, "_firstPersonCamera", mainCam);
+            }
+
+            InputActionAsset inputAsset = AssetDatabase.LoadAssetAtPath<InputActionAsset>("Assets/InputSystem_Actions.inputactions");
+            Renderer[] rioRenderers = playerActor.GetComponentsInChildren<Renderer>(includeInactive: true);
+
+            AssignPrivateReference(playerActor, "_playerStatsDefinition", playerStats);
+            AssignPrivateReference(playerActor, "_startingWeaponDefinition", startingWeapon);
+            AssignPrivateReference(playerActor, "_inputActionsAsset", inputAsset);
+            AssignPrivateReference(playerActor, "_cameraPivot", cameraPivot);
+            AssignPrivateArray(playerActor, "_firstPersonHiddenRenderers", rioRenderers);
+
+            // ArenaRunBootstrapper
+            ArenaRunBootstrapper bootstrapper = Object.FindAnyObjectByType<ArenaRunBootstrapper>();
+            if (bootstrapper == null)
+            {
+                var bootGo = new GameObject("ArenaRunBootstrapper");
+                bootstrapper = bootGo.AddComponent<ArenaRunBootstrapper>();
+            }
+
+            RunStateController runState = bootstrapper.GetComponent<RunStateController>();
+            if (runState == null) runState = bootstrapper.gameObject.AddComponent<RunStateController>();
+
+            RouletteGamblingController gamblingController = bootstrapper.GetComponent<RouletteGamblingController>();
+            if (gamblingController == null) gamblingController = bootstrapper.gameObject.AddComponent<RouletteGamblingController>();
+
+            WaveManager waveManager = bootstrapper.GetComponent<WaveManager>();
+            if (waveManager == null) waveManager = bootstrapper.gameObject.AddComponent<WaveManager>();
+
+            AssignPrivateReference(playerActor, "_runStateController", runState);
+            AssignPrivateReference(bootstrapper, "_playerStatsDefinition", playerStats);
+            AssignPrivateReference(bootstrapper, "_startingWeaponDefinition", startingWeapon);
+            AssignPrivateReference(bootstrapper, "_gamblingConfig", gamblingConfig);
+            AssignPrivateReference(bootstrapper, "_waveProgressionConfig", waveConfig);
+            AssignPrivateReference(bootstrapper, "_fallbackEnemyDefinition", fallbackEnemy);
+            AssignPrivateReference(bootstrapper, "_runStateController", runState);
+            AssignPrivateReference(bootstrapper, "_playerActor", playerActor);
+            AssignPrivateReference(bootstrapper, "_gamblingController", gamblingController);
+            AssignPrivateReference(bootstrapper, "_waveManager", waveManager);
+            AssignPrivateArray(bootstrapper, "_enemySpawnPoints", spawnTransforms);
+
+            // Bake NavMeshSurface around the arena so NavMeshAgent enemies navigate around buildings, fences, and terrain
+            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(playerBasePos, forceRebuild: true);
+        }
+
+        private static Vector3 SnapPositionToGround(Vector3 position, float heightOffset)
+        {
+            Vector3 rayOrigin = new Vector3(position.x, position.y + 45f, position.z);
+            if (Physics.Raycast(rayOrigin, Vector3.down, out RaycastHit hit, 120f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.normal.y >= 0.45f)
+                {
+                    return hit.point + new Vector3(0f, heightOffset, 0f);
+                }
+            }
+
+            return new Vector3(position.x, heightOffset, position.z);
+        }
+
+        private static void EnsureStartingHealthRegenOnPlayerStats(EntityStatsDefinition playerStats, float minRegenValue)
+        {
+            if (playerStats == null)
+            {
+                return;
+            }
+
+            var so = new SerializedObject(playerStats);
+            SerializedProperty statsProp = so.FindProperty("_stats");
+            if (statsProp == null || !statsProp.isArray)
+            {
+                return;
+            }
+
+            for (int i = 0; i < statsProp.arraySize; i++)
+            {
+                SerializedProperty element = statsProp.GetArrayElementAtIndex(i);
+                SerializedProperty statTypeProp = element.FindPropertyRelative("Stat");
+                if (statTypeProp != null && statTypeProp.intValue == (int)StatType.HealthRegeneration)
+                {
+                    SerializedProperty baseValProp = element.FindPropertyRelative("BaseValue");
+                    if (baseValProp != null && baseValProp.floatValue < minRegenValue)
+                    {
+                        baseValProp.floatValue = minRegenValue;
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(playerStats);
+                    }
+                    break;
+                }
+            }
+        }
+
+        private static EnemyDefinition CreateOrUpdateEnemyAsset(
+            string assetPath,
+            string id,
+            string displayName,
+            EnemyArchetypeCategory category,
+            string visualModelPath,
+            float baseHealth,
+            float baseDamage,
+            float baseArmor,
+            float baseMoveSpeed,
+            int baseGold)
+        {
+            EnemyDefinition def = CreateOrLoadAsset(
+                assetPath,
+                () => EnemyDefinition.CreateRuntimeDefault(id, displayName, category, baseHealth, baseDamage, baseArmor, baseMoveSpeed, baseGold));
+
+            GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(visualModelPath);
+            AssignPrivateReference(def, "_visualPrefab", modelAsset);
+            return def;
+        }
+
+        private static T CreateOrLoadAsset<T>(string path, System.Func<T> factory) where T : ScriptableObject
+        {
+            T existing = AssetDatabase.LoadAssetAtPath<T>(path);
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            T created = factory();
+            AssetDatabase.CreateAsset(created, path);
+            return created;
+        }
+
+        private static void AssignPrivateReference(Object target, string fieldName, Object value)
+        {
+            if (target == null) return;
+            var so = new SerializedObject(target);
+            SerializedProperty prop = so.FindProperty(fieldName);
+            if (prop != null)
+            {
+                prop.objectReferenceValue = value;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static void AssignPrivateArray<T>(Object target, string fieldName, T[] values) where T : Object
+        {
+            if (target == null || values == null) return;
+            var so = new SerializedObject(target);
+            SerializedProperty prop = so.FindProperty(fieldName);
+            if (prop != null && prop.isArray)
+            {
+                prop.arraySize = values.Length;
+                for (int i = 0; i < values.Length; i++)
+                {
+                    prop.GetArrayElementAtIndex(i).objectReferenceValue = values[i];
+                }
+
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static void AssignPrivateList(Object target, string fieldName, List<WaveArchetypeEntry> entries)
+        {
+            if (target == null || entries == null) return;
+            var so = new SerializedObject(target);
+            SerializedProperty prop = so.FindProperty(fieldName);
+            if (prop != null && prop.isArray)
+            {
+                prop.arraySize = entries.Count;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    SerializedProperty element = prop.GetArrayElementAtIndex(i);
+                    element.FindPropertyRelative("EnemyDefinition").objectReferenceValue = entries[i].EnemyDefinition;
+                    element.FindPropertyRelative("UnlockWave").intValue = entries[i].UnlockWave;
+                    element.FindPropertyRelative("SelectionWeight").intValue = entries[i].SelectionWeight;
+                    element.FindPropertyRelative("IsBoss").boolValue = entries[i].IsBoss;
+                }
+
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static void EnsureFolderExists(string folderPath)
+        {
+            if (AssetDatabase.IsValidFolder(folderPath))
+            {
+                return;
+            }
+
+            int lastSlash = folderPath.LastIndexOf('/');
+            string parent = folderPath.Substring(0, lastSlash);
+            string name = folderPath.Substring(lastSlash + 1);
+            AssetDatabase.CreateFolder(parent, name);
+        }
+    }
+}

@@ -1,0 +1,64 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fc9c561a3802b004a9481167462d5dae, type: 3}
+  m_Name: GamblingConfig
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Gambling.GamblingConfig
+  _redPocketWeight: 18
+  _blackPocketWeight: 18
+  _greenPocketWeight: 1
+  _redMultiplier: 2
+  _blackMultiplier: 2
+  _greenMultiplier: 37
+  _startingGambleCost: 25
+  _costGrowthRate: 1.35
+  _requireIntermissionState: 1
+  _statRollRanges:
+  - Stat: 0
+    Operation: 0
+    MinRollAmount: 8
+    MaxRollAmount: 20
+  - Stat: 1
+    Operation: 0
+    MinRollAmount: 2
+    MaxRollAmount: 6
+  - Stat: 2
+    Operation: 0
+    MinRollAmount: 2
+    MaxRollAmount: 5
+  - Stat: 3
+    Operation: 0
+    MinRollAmount: 0.02
+    MaxRollAmount: 0.05
+  - Stat: 4
+    Operation: 0
+    MinRollAmount: 0.05
+    MaxRollAmount: 0.12
+  - Stat: 5
+    Operation: 0
+    MinRollAmount: 0.02
+    MaxRollAmount: 0.05
+  - Stat: 6
+    Operation: 0
+    MinRollAmount: 0.08
+    MaxRollAmount: 0.2
+  - Stat: 7
+    Operation: 0
+    MinRollAmount: 0.25
+    MaxRollAmount: 0.6
+  - Stat: 8
+    Operation: 0
+    MinRollAmount: 0.015
+    MaxRollAmount: 0.04
+  - Stat: 9
+    Operation: 0
+    MinRollAmount: 0.5
+    MaxRollAmount: 2

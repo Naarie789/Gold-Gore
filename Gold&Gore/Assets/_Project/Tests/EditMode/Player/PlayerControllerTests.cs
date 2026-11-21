@@ -1,0 +1,148 @@
+using GoldAndGore.Core;
+using GoldAndGore.Player;
+using GoldAndGore.Stats;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace GoldAndGore.Tests.EditMode.Player
+{
+    [TestFixture]
+    public sealed class PlayerControllerTests
+    {
+        [Test]
+        public void FirstPersonCameraController_RotatesYawOnBody_ClampsPitchOnPivot_AndGatesOnRunState()
+        {
+            var playerGo = new GameObject("RioPlayer");
+            try
+            {
+                var runState = playerGo.AddComponent<RunStateController>();
+                runState.Initialize(RunState.Playing);
+
+                var health = playerGo.AddComponent<HealthComponent>();
+                health.Initialize(new RuntimeStatBlock(), runState);
+
+                var cameraController = playerGo.AddComponent<FirstPersonCameraController>();
+                cameraController.LookSensitivity = 1f;
+                cameraController.Initialize(playerGo.transform, null, runState, health);
+
+                // Rotate right +45 deg yaw, look up +30 deg input -> pitch -30 deg
+                cameraController.ApplyLookInput(new Vector2(45f, 30f));
+                Assert.AreEqual(45f, playerGo.transform.eulerAngles.y, 0.01f);
+                Assert.AreEqual(-30f, cameraController.CurrentPitch, 0.01f);
+
+                // Extreme vertical input clamps pitch within [-85, 85]
+                cameraController.ApplyLookInput(new Vector2(0f, -500f));
+                Assert.AreEqual(85f, cameraController.CurrentPitch, 0.01f);
+
+                // Entering Intermission (for roulette menu) gates look rotation
+                runState.TrySetState(RunState.Intermission);
+                cameraController.ApplyLookInput(new Vector2(90f, 50f));
+                Assert.AreEqual(45f, playerGo.transform.eulerAngles.y, 0.01f);
+                Assert.AreEqual(85f, cameraController.CurrentPitch, 0.01f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(playerGo);
+            }
+        }
+
+        [Test]
+        public void FirstPersonCameraController_AutoAttachesUntaggedOrthographicSceneCamera_ToFirstPersonPivot()
+        {
+            var sceneCamGo = new GameObject("Camera"); // Untagged, like Slavica Free 2022 Version camera
+            var playerGo = new GameObject("Rio_Player");
+            try
+            {
+                Camera cam = sceneCamGo.AddComponent<Camera>();
+                cam.tag = "Untagged";
+                cam.orthographic = true;
+                sceneCamGo.transform.position = new Vector3(12f, 43f, 45f);
+
+                var cameraController = playerGo.AddComponent<FirstPersonCameraController>();
+                cameraController.Initialize(playerGo.transform, null);
+
+                Assert.AreSame(cam, cameraController.FirstPersonCamera);
+                Assert.AreSame(cameraController.CameraPivot, cam.transform.parent);
+                Assert.AreEqual(Vector3.zero, cam.transform.localPosition);
+                Assert.IsFalse(cam.orthographic);
+                Assert.AreEqual("MainCamera", cam.tag);
+            }
+            finally
+            {
+                Object.DestroyImmediate(playerGo);
+                if (sceneCamGo != null)
+                {
+                    Object.DestroyImmediate(sceneCamGo);
+                }
+            }
+        }
+
+        [Test]
+        public void PlayerMovementController_ReflectsMovementSpeedStatChanges_NormalizesDiagonal_AndGatesWhenDead()
+        {
+            var playerGo = new GameObject("RioPlayer");
+            try
+            {
+                var runState = playerGo.AddComponent<RunStateController>();
+                runState.Initialize(RunState.Playing);
+
+                var stats = new RuntimeStatBlock(); // Default MovementSpeed = 6.0
+                var health = playerGo.AddComponent<HealthComponent>();
+                health.Initialize(stats, runState);
+
+                var movement = playerGo.AddComponent<PlayerMovementController>();
+                movement.Initialize(stats, runState, health);
+
+                // Forward movement at base speed (6.0)
+                Vector3 forwardVel = movement.ComputeHorizontalVelocity(new Vector2(0f, 1f), isSprinting: false);
+                Assert.AreEqual(6f, forwardVel.magnitude, 0.001f);
+
+                // Diagonal input (1, 1) is clamped to magnitude 1 -> speed still 6.0
+                Vector3 diagonalVel = movement.ComputeHorizontalVelocity(new Vector2(1f, 1f), isSprinting: false);
+                Assert.AreEqual(6f, diagonalVel.magnitude, 0.001f);
+
+                // Apply a +4 MovementSpeed flat modifier (e.g. from roulette win) -> speed becomes 10.0
+                stats.AddModifier(new StatModifier(StatType.MovementSpeed, StatModifierOperation.Flat, 4f));
+                Vector3 boostedVel = movement.ComputeHorizontalVelocity(new Vector2(0f, 1f), isSprinting: false);
+                Assert.AreEqual(10f, boostedVel.magnitude, 0.001f);
+
+                // Kill player -> movement is gated to zero
+                health.ApplyDamage(999f);
+                Assert.IsFalse(health.IsAlive);
+                Vector3 deadVel = movement.ComputeHorizontalVelocity(new Vector2(0f, 1f), isSprinting: true);
+                Assert.AreEqual(0f, deadVel.magnitude, 0.001f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(playerGo);
+            }
+        }
+
+        [Test]
+        public void PlayerActor_TransitionsRunStateToGameOverOnPlayerDeath()
+        {
+            var playerGo = new GameObject("RioPlayer");
+            try
+            {
+                var runState = playerGo.AddComponent<RunStateController>();
+                runState.Initialize(RunState.Playing);
+
+                var actor = playerGo.AddComponent<PlayerActor>();
+                actor.Initialize(runStateController: runState);
+
+                Assert.AreEqual(RunState.Playing, runState.CurrentState);
+                Assert.IsTrue(actor.Health.IsAlive);
+
+                // Deal lethal damage to Rio
+                actor.Health.ApplyDamage(actor.Health.MaxHealth + 50f);
+
+                Assert.IsFalse(actor.Health.IsAlive);
+                Assert.AreEqual(RunState.GameOver, runState.CurrentState);
+            }
+            finally
+            {
+                Object.DestroyImmediate(playerGo);
+            }
+        }
+    }
+}

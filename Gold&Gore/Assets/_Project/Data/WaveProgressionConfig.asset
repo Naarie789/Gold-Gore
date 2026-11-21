@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 45a123503cd06604e992adb9fb6d38f0, type: 3}
+  m_Name: WaveProgressionConfig
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Waves.WaveProgressionConfig
+  _totalWaves: 100
+  _preparationDurationSeconds: 1
+  _completionDelaySeconds: 0.5
+  _autoAdvanceFromIntermission: 0
+  _autoIntermissionDurationSeconds: 15
+  _waveOneEnemyCount: 5
+  _linearEnemyGrowthPerWave: 1.6
+  _quadraticEnemyGrowthFactor: 0.015
+  _maxSimultaneousAliveEnemies: 35
+  _baseSpawnIntervalSeconds: 0.75
+  _minSpawnIntervalSeconds: 0.2
+  _healthLinearGrowthPerWave: 0.14
+  _healthQuadraticGrowthPerWave: 0.0025
+  _damageLinearGrowthPerWave: 0.09
+  _damageQuadraticGrowthPerWave: 0.0012
+  _armorAddedPerWave: 0.75
+  _maxMovementSpeedBonusAtWave100: 0.45
+  _maxAttackSpeedBonusAtWave100: 0.5
+  _goldRewardLinearGrowthPerWave: 0.08
+  _bossWaveInterval: 10
+  _archetypeRoster:
+  - EnemyDefinition: {fileID: 11400000, guid: 5abc54b59eac9614c975a0f44721d1b8, type: 2}
+    UnlockWave: 1
+    SelectionWeight: 20
+    IsBoss: 0
+  - EnemyDefinition: {fileID: 11400000, guid: a52fb6f982c331942880ab52a0de682a, type: 2}
+    UnlockWave: 4
+    SelectionWeight: 14
+    IsBoss: 0
+  - EnemyDefinition: {fileID: 11400000, guid: ff4e92bfe7e7dec43890b7a1f6425f14, type: 2}
+    UnlockWave: 10
+    SelectionWeight: 10
+    IsBoss: 0
+  - EnemyDefinition: {fileID: 11400000, guid: 86dca27106bfe9445b99ab7de8609169, type: 2}
+    UnlockWave: 20
+    SelectionWeight: 5
+    IsBoss: 0
+  - EnemyDefinition: {fileID: 11400000, guid: 1fcfc2e6138a8f74abe6f24b3f7a427c, type: 2}
+    UnlockWave: 10
+    SelectionWeight: 1
+    IsBoss: 1

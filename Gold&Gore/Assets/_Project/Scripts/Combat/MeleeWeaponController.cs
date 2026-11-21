@@ -1,0 +1,544 @@
+using System;
+using System.Collections.Generic;
+using GoldAndGore.Core;
+using GoldAndGore.Stats;
+using UnityEngine;
+
+namespace GoldAndGore.Combat
+{
+    public enum MeleeAttackPhase
+    {
+        Idle = 0,
+        Windup = 1,
+        Active = 2,
+        Recovery = 3
+    }
+
+    /// <summary>
+    /// Controls melee weapon attack cadence, active hit windows, non-allocating hitbox queries,
+    /// per-swing target deduplication, and damage resolution through <see cref="DamageCalculator"/>.
+    /// </summary>
+    public sealed class MeleeWeaponController : MonoBehaviour
+    {
+        private const int MaxOverlapColliders = 32;
+
+        [Header("Dependencies")]
+        [SerializeField]
+        private WeaponDefinition _equippedWeapon;
+
+        [SerializeField]
+        private Transform _attackOrigin;
+
+        [SerializeField]
+        private LayerMask _targetLayers = ~0;
+
+        [SerializeField]
+        private Animator _animator;
+
+        [SerializeField]
+        private HealthComponent _ownerHealth;
+
+        [SerializeField]
+        private RunStateController _runStateController;
+
+        private readonly Collider[] _overlapBuffer = new Collider[MaxOverlapColliders];
+        private readonly Dictionary<IDamageable, int> _hitsThisSwing = new Dictionary<IDamageable, int>();
+
+        private IStatProvider _attackerStats;
+        private IDamageable _attackerDamageable;
+        private IRunStateProvider _runStateProvider;
+        private DamageCalculator _damageCalculator;
+
+        private MeleeAttackPhase _currentPhase = MeleeAttackPhase.Idle;
+        private float _phaseTimer;
+        private float _currentWindupDuration;
+        private float _currentActiveDuration;
+        private float _currentRecoveryDuration;
+        private bool _isInitialized;
+
+        public WeaponDefinition EquippedWeapon => _equippedWeapon;
+        public MeleeAttackPhase CurrentPhase => _currentPhase;
+        public bool IsAttacking => _currentPhase != MeleeAttackPhase.Idle;
+        public bool IsHitWindowActive => _currentPhase == MeleeAttackPhase.Active;
+
+        /// <summary>
+        /// Normalized [0..1] progress through the current <see cref="MeleeAttackPhase"/>.
+        /// Used by <see cref="Player.FirstPersonWeaponView"/> to animate a continuous sweep across the player's reach.
+        /// </summary>
+        public float CurrentPhaseNormalizedProgress
+        {
+            get
+            {
+                switch (_currentPhase)
+                {
+                    case MeleeAttackPhase.Windup:
+                        return _currentWindupDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _currentWindupDuration) : 1f;
+                    case MeleeAttackPhase.Active:
+                        return _currentActiveDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _currentActiveDuration) : 1f;
+                    case MeleeAttackPhase.Recovery:
+                        return _currentRecoveryDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _currentRecoveryDuration) : 1f;
+                    default:
+                        return 0f;
+                }
+            }
+        }
+
+        public event Action<WeaponDefinition> AttackStarted;
+        public event Action HitWindowOpened;
+        public event Action HitWindowClosed;
+        public event Action<IDamageable, DamageResult> TargetHit;
+        public event Action AttackCompleted;
+        public event Action AttackCancelled;
+
+        private void Awake()
+        {
+            if (!_isInitialized)
+            {
+                if (_ownerHealth == null)
+                {
+                    _ownerHealth = GetComponent<HealthComponent>();
+                }
+
+                Initialize(
+                    attackerStats: _ownerHealth != null ? _ownerHealth.StatProvider : null,
+                    attackerDamageable: _ownerHealth,
+                    damageCalculator: new DamageCalculator(),
+                    runStateProvider: _runStateController,
+                    initialWeapon: _equippedWeapon);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            UnsubscribeEvents();
+        }
+
+        private void Update()
+        {
+            Tick(Time.deltaTime);
+        }
+
+        public void Initialize(
+            IStatProvider attackerStats,
+            IDamageable attackerDamageable,
+            DamageCalculator damageCalculator = null,
+            IRunStateProvider runStateProvider = null,
+            WeaponDefinition initialWeapon = null)
+        {
+            UnsubscribeEvents();
+
+            _attackerStats = attackerStats ?? new RuntimeStatBlock();
+            _attackerDamageable = attackerDamageable;
+            _damageCalculator = damageCalculator ?? new DamageCalculator();
+            _runStateProvider = runStateProvider ?? _runStateController;
+
+            if (initialWeapon != null)
+            {
+                _equippedWeapon = initialWeapon;
+            }
+            else if (_equippedWeapon == null)
+            {
+                _equippedWeapon = WeaponDefinition.CreateRuntimeDefault();
+            }
+
+            if (_attackOrigin == null)
+            {
+                _attackOrigin = transform;
+            }
+
+            if (_attackerDamageable != null)
+            {
+                _attackerDamageable.Died += OnOwnerDied;
+            }
+
+            if (_runStateProvider != null)
+            {
+                _runStateProvider.StateChanged += OnRunStateChanged;
+            }
+
+            CancelAttackInternal(notify: false);
+            _isInitialized = true;
+        }
+
+        public void EquipWeapon(WeaponDefinition newWeapon)
+        {
+            if (newWeapon == null)
+            {
+                return;
+            }
+
+            if (IsAttacking)
+            {
+                CancelAttack();
+            }
+
+            _equippedWeapon = newWeapon;
+        }
+
+        public void SetAttackOrigin(Transform origin)
+        {
+            _attackOrigin = origin != null ? origin : transform;
+        }
+
+        public bool CanStartAttack()
+        {
+            if (!_isInitialized)
+            {
+                return false;
+            }
+
+            if (_currentPhase != MeleeAttackPhase.Idle || _equippedWeapon == null)
+            {
+                return false;
+            }
+
+            if (_attackerDamageable != null && !_attackerDamageable.IsAlive)
+            {
+                return false;
+            }
+
+            if (_runStateProvider != null && !_runStateProvider.IsGameplayActive)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        public bool TryStartAttack()
+        {
+            if (!_isInitialized)
+            {
+                Awake();
+            }
+
+            if (!CanStartAttack())
+            {
+                return false;
+            }
+
+            float attackSpeed = _attackerStats != null
+                ? Mathf.Max(0.1f, _attackerStats.GetValue(StatType.AttackSpeed))
+                : 1f;
+
+            _currentWindupDuration = _equippedWeapon.WindupDuration / attackSpeed;
+            _currentActiveDuration = _equippedWeapon.ActiveDuration / attackSpeed;
+            _currentRecoveryDuration = _equippedWeapon.RecoveryDuration / attackSpeed;
+
+            _hitsThisSwing.Clear();
+            _currentPhase = MeleeAttackPhase.Windup;
+            _phaseTimer = 0f;
+
+            if (_animator != null && !string.IsNullOrEmpty(_equippedWeapon.AttackTriggerParameter))
+            {
+                _animator.SetTrigger(_equippedWeapon.AttackTriggerParameter);
+            }
+
+            AttackStarted?.Invoke(_equippedWeapon);
+            return true;
+        }
+
+        /// <summary>
+        /// Advances the attack state machine and executes physics hit detection while in <see cref="MeleeAttackPhase.Active"/>.
+        /// </summary>
+        public void Tick(float deltaTime, bool performPhysicsQuery = true)
+        {
+            if (!_isInitialized || _currentPhase == MeleeAttackPhase.Idle || deltaTime <= 0f)
+            {
+                return;
+            }
+
+            if ((_attackerDamageable != null && !_attackerDamageable.IsAlive) ||
+                (_runStateProvider != null && !_runStateProvider.IsGameplayActive))
+            {
+                CancelAttack();
+                return;
+            }
+
+            _phaseTimer += deltaTime;
+
+            if (_currentPhase == MeleeAttackPhase.Windup && _phaseTimer >= _currentWindupDuration)
+            {
+                _phaseTimer -= _currentWindupDuration;
+                EnterActivePhase();
+            }
+
+            if (_currentPhase == MeleeAttackPhase.Active)
+            {
+                if (performPhysicsQuery)
+                {
+                    PerformHitDetection();
+                }
+
+                if (_phaseTimer >= _currentActiveDuration)
+                {
+                    _phaseTimer -= _currentActiveDuration;
+                    EnterRecoveryPhase();
+                }
+            }
+
+            if (_currentPhase == MeleeAttackPhase.Recovery && _phaseTimer >= _currentRecoveryDuration)
+            {
+                CompleteAttack();
+            }
+        }
+
+        /// <summary>
+        /// Performs a physics overlap query using the equipped weapon's hitbox configuration
+        /// and resolves damage against any valid <see cref="IDamageable"/> targets found.
+        /// </summary>
+        public int PerformHitDetection()
+        {
+            if (_currentPhase != MeleeAttackPhase.Active || _equippedWeapon == null)
+            {
+                return 0;
+            }
+
+            Transform origin = _attackOrigin != null ? _attackOrigin : transform;
+            Vector3 center = origin.TransformPoint(_equippedWeapon.HitboxLocalOffset);
+            int colliderCount;
+
+            if (_equippedWeapon.HitboxShape == MeleeHitboxShape.Sphere)
+            {
+                colliderCount = Physics.OverlapSphereNonAlloc(
+                    center,
+                    _equippedWeapon.HitboxSphereRadius,
+                    _overlapBuffer,
+                    _targetLayers,
+                    QueryTriggerInteraction.Collide);
+            }
+            else
+            {
+                Vector3 halfExtents = _equippedWeapon.HitboxBoxSize * 0.5f;
+                colliderCount = Physics.OverlapBoxNonAlloc(
+                    center,
+                    halfExtents,
+                    _overlapBuffer,
+                    origin.rotation,
+                    _targetLayers,
+                    QueryTriggerInteraction.Collide);
+            }
+
+            int hitsApplied = 0;
+            for (int i = 0; i < colliderCount; i++)
+            {
+                Collider col = _overlapBuffer[i];
+                if (col == null)
+                {
+                    continue;
+                }
+
+                IDamageable target = ResolveDamageableFromCollider(col);
+                if (TryHitTarget(target))
+                {
+                    hitsApplied++;
+                }
+            }
+
+            return hitsApplied;
+        }
+
+        /// <summary>
+        /// Evaluates a candidate <see cref="IDamageable"/> target during the active hit window.
+        /// Enforces team filtering, alive checks, and per-swing deduplication so multi-collider targets
+        /// or targets overlapping across multiple active frames are only damaged up to <see cref="WeaponDefinition.MaxHitsPerTargetPerSwing"/> times.
+        /// </summary>
+        public bool TryHitTarget(IDamageable target)
+        {
+            if (_currentPhase != MeleeAttackPhase.Active || _equippedWeapon == null || target == null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(target, _attackerDamageable) || !target.IsAlive)
+            {
+                return false;
+            }
+
+            if (_attackerDamageable != null &&
+                _attackerDamageable.Team != CombatTeam.Neutral &&
+                target.Team == _attackerDamageable.Team)
+            {
+                return false;
+            }
+
+            _hitsThisSwing.TryGetValue(target, out int existingHits);
+            if (existingHits >= _equippedWeapon.MaxHitsPerTargetPerSwing)
+            {
+                return false;
+            }
+
+            _hitsThisSwing[target] = existingHits + 1;
+
+            DamageResult result = _damageCalculator.ResolveAttack(
+                attackerStats: _attackerStats,
+                target: target,
+                attackerHealth: _attackerDamageable,
+                weaponModifier: _equippedWeapon.ToAttackModifier(),
+                attackerSource: this);
+
+            TargetHit?.Invoke(target, result);
+            return true;
+        }
+
+        public void CancelAttack()
+        {
+            if (_currentPhase == MeleeAttackPhase.Idle)
+            {
+                return;
+            }
+
+            CancelAttackInternal(notify: true);
+        }
+
+        // Animation Event Hooks (with timed state fallback so missing events never lock hitboxes on)
+        public void AnimationEvent_OpenHitWindow()
+        {
+            if (_currentPhase == MeleeAttackPhase.Windup)
+            {
+                _phaseTimer = 0f;
+                EnterActivePhase();
+            }
+        }
+
+        public void AnimationEvent_CloseHitWindow()
+        {
+            if (_currentPhase == MeleeAttackPhase.Active)
+            {
+                _phaseTimer = 0f;
+                EnterRecoveryPhase();
+            }
+        }
+
+        public void AnimationEvent_EndAttack()
+        {
+            if (_currentPhase != MeleeAttackPhase.Idle)
+            {
+                CompleteAttack();
+            }
+        }
+
+        private void EnterActivePhase()
+        {
+            _currentPhase = MeleeAttackPhase.Active;
+            HitWindowOpened?.Invoke();
+        }
+
+        private void EnterRecoveryPhase()
+        {
+            if (_currentPhase == MeleeAttackPhase.Active)
+            {
+                HitWindowClosed?.Invoke();
+            }
+
+            _currentPhase = MeleeAttackPhase.Recovery;
+        }
+
+        private void CompleteAttack()
+        {
+            if (_currentPhase == MeleeAttackPhase.Active)
+            {
+                HitWindowClosed?.Invoke();
+            }
+
+            _currentPhase = MeleeAttackPhase.Idle;
+            _phaseTimer = 0f;
+            _hitsThisSwing.Clear();
+            AttackCompleted?.Invoke();
+        }
+
+        private void CancelAttackInternal(bool notify)
+        {
+            bool wasActive = _currentPhase == MeleeAttackPhase.Active;
+            _currentPhase = MeleeAttackPhase.Idle;
+            _phaseTimer = 0f;
+            _hitsThisSwing.Clear();
+
+            if (wasActive && notify)
+            {
+                HitWindowClosed?.Invoke();
+            }
+
+            if (notify)
+            {
+                AttackCancelled?.Invoke();
+            }
+        }
+
+        private static IDamageable ResolveDamageableFromCollider(Collider col)
+        {
+            IDamageable direct = col.GetComponent<IDamageable>();
+            if (direct != null)
+            {
+                return direct;
+            }
+
+            if (col.attachedRigidbody != null)
+            {
+                IDamageable rbTarget = col.attachedRigidbody.GetComponent<IDamageable>();
+                if (rbTarget != null)
+                {
+                    return rbTarget;
+                }
+            }
+
+            return col.GetComponentInParent<IDamageable>();
+        }
+
+        private void OnOwnerDied(object killer)
+        {
+            CancelAttack();
+        }
+
+        private void OnRunStateChanged(RunState previous, RunState current)
+        {
+            if (current != RunState.Playing)
+            {
+                CancelAttack();
+            }
+        }
+
+        private void UnsubscribeEvents()
+        {
+            if (_attackerDamageable != null)
+            {
+                _attackerDamageable.Died -= OnOwnerDied;
+            }
+
+            if (_runStateProvider != null)
+            {
+                _runStateProvider.StateChanged -= OnRunStateChanged;
+            }
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            if (_equippedWeapon == null)
+            {
+                return;
+            }
+
+            Transform origin = _attackOrigin != null ? _attackOrigin : transform;
+            Gizmos.color = _currentPhase == MeleeAttackPhase.Active
+                ? new Color(0.1f, 1f, 0.2f, 0.45f)
+                : new Color(1f, 0.85f, 0.1f, 0.35f);
+
+            Matrix4x4 oldMatrix = Gizmos.matrix;
+            Gizmos.matrix = Matrix4x4.TRS(
+                origin.TransformPoint(_equippedWeapon.HitboxLocalOffset),
+                origin.rotation,
+                Vector3.one);
+
+            if (_equippedWeapon.HitboxShape == MeleeHitboxShape.Sphere)
+            {
+                Gizmos.DrawWireSphere(Vector3.zero, _equippedWeapon.HitboxSphereRadius);
+            }
+            else
+            {
+                Gizmos.DrawWireCube(Vector3.zero, _equippedWeapon.HitboxBoxSize);
+            }
+
+            Gizmos.matrix = oldMatrix;
+        }
+    }
+}

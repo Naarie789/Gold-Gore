@@ -119,6 +119,47 @@ namespace GoldAndGore.Tests.EditMode.Player
         }
 
         [Test]
+        public void PlayerMovementController_DashMultipliesSpeed_RespectsDurationAndCooldown()
+        {
+            var playerGo = new GameObject("RioPlayer");
+            try
+            {
+                var runState = playerGo.AddComponent<RunStateController>();
+                runState.Initialize(RunState.Playing);
+
+                var stats = new RuntimeStatBlock(); // Base MovementSpeed = 6.0
+                var health = playerGo.AddComponent<HealthComponent>();
+                health.Initialize(stats, runState);
+
+                var movement = playerGo.AddComponent<PlayerMovementController>();
+                movement.Initialize(stats, runState, health);
+
+                Assert.IsTrue(movement.CanStartDash());
+                Assert.IsTrue(movement.TryStartDash(new Vector2(1f, 0f)));
+                Assert.IsTrue(movement.IsDashing);
+                Assert.IsFalse(movement.CanStartDash());
+
+                // During dash, velocity is boosted well above normal walk/sprint speed (6 * 2.85 = 17.1)
+                Vector3 dashVel = movement.ComputeHorizontalVelocity(Vector2.zero, isSprinting: false);
+                Assert.Greater(dashVel.magnitude, 15f);
+
+                // Advance past dash duration (0.25s > 0.22s) -> dash ends, cooldown still active
+                movement.StepMovement(Vector2.zero, isSprinting: false, jumpPressed: false, deltaTime: 0.25f);
+                Assert.IsFalse(movement.IsDashing);
+                Assert.Greater(movement.DashCooldownRemaining, 0f);
+                Assert.IsFalse(movement.TryStartDash(Vector2.up));
+
+                // Advance past remaining cooldown (1.5s) -> dash can be used again
+                movement.StepMovement(Vector2.zero, isSprinting: false, jumpPressed: false, deltaTime: 1.5f);
+                Assert.IsTrue(movement.CanStartDash());
+            }
+            finally
+            {
+                Object.DestroyImmediate(playerGo);
+            }
+        }
+
+        [Test]
         public void PlayerActor_TransitionsRunStateToGameOverOnPlayerDeath()
         {
             var playerGo = new GameObject("RioPlayer");

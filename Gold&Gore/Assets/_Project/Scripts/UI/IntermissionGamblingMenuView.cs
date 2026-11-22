@@ -1,5 +1,6 @@
 using GoldAndGore.Core;
 using GoldAndGore.Gambling;
+using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using GoldAndGore.Waves;
 using UnityEngine;
@@ -49,19 +50,32 @@ namespace GoldAndGore.UI
         [Tooltip("Duration of the visual wheel spin animation before revealing the already-determined authoritative outcome.")]
         [SerializeField]
         [Min(0f)]
-        private float _wheelSpinDurationSeconds = 1.0f;
+        private float _wheelSpinDurationSeconds = 1.45f;
+
+        [SerializeField]
+        private RectTransform _rouletteWheelDiscTransform;
+
+        [SerializeField]
+        private Image _rouletteWheelDiscImage;
 
         private RouletteGamblingController _gamblingController;
         private WaveManager _waveManager;
         private IRunStateProvider _runStateProvider;
 
         private GambleResult _pendingPresentationResult;
+        private EuropeanRoulettePocket _targetPocket;
+        private float _currentWheelAngle;
+        private float _startWheelAngle;
+        private float _targetWheelAngle;
+        private int _lastTickedSlotIndex = -1;
         private float _spinTimer;
         private bool _isPlayingSpinAnimation;
 
         public bool IsMenuVisible => _menuRootPanel != null ? _menuRootPanel.activeSelf : gameObject.activeSelf;
         public bool IsPlayingSpinAnimation => _isPlayingSpinAnimation;
         public string LastOutcomeText => _outcomeSummaryText != null ? _outcomeSummaryText.text : string.Empty;
+        public float CurrentWheelRotationZ => _currentWheelAngle;
+        public int LastLandedPocketNumber => _targetPocket.PocketNumber;
         public float WheelSpinDurationSeconds
         {
             get => _wheelSpinDurationSeconds;
@@ -91,7 +105,9 @@ namespace GoldAndGore.UI
             Button betRedButton = null,
             Button betBlackButton = null,
             Button betGreenButton = null,
-            Button nextWaveButton = null)
+            Button nextWaveButton = null,
+            RectTransform rouletteWheelDiscTransform = null,
+            Image rouletteWheelDiscImage = null)
         {
             UnsubscribeEvents();
 
@@ -111,6 +127,18 @@ namespace GoldAndGore.UI
             if (betBlackButton != null) _betBlackButton = betBlackButton;
             if (betGreenButton != null) _betGreenButton = betGreenButton;
             if (nextWaveButton != null) _nextWaveButton = nextWaveButton;
+            if (rouletteWheelDiscTransform != null) _rouletteWheelDiscTransform = rouletteWheelDiscTransform;
+            if (rouletteWheelDiscImage != null) _rouletteWheelDiscImage = rouletteWheelDiscImage;
+
+            if (_rouletteWheelDiscImage != null && _rouletteWheelDiscImage.sprite == null)
+            {
+                _rouletteWheelDiscImage.sprite = RouletteWheelVisualGenerator.GetOrCreateWheelSprite();
+            }
+
+            if (_rouletteWheelDiscTransform == null && _rouletteWheelDiscImage != null)
+            {
+                _rouletteWheelDiscTransform = _rouletteWheelDiscImage.rectTransform;
+            }
 
             if (_betRedButton != null) _betRedButton.onClick.AddListener(OnBetRedClicked);
             if (_betBlackButton != null) _betBlackButton.onClick.AddListener(OnBetBlackClicked);
@@ -152,6 +180,17 @@ namespace GoldAndGore.UI
                 return;
             }
 
+            // Select an authentic European Roulette pocket matching the already-determined authoritative RolledColour
+            int pocketSelectorSeed = (result.GambleNumber * 31) + Mathf.RoundToInt(result.BaseRolledStatAmount * 100f) + (int)result.AffectedStat;
+            _targetPocket = RouletteWheelVisualGenerator.SelectTargetPocketAndRotation(
+                result.RolledColour,
+                pocketSelectorSeed,
+                _currentWheelAngle,
+                minFullRotations: 3,
+                out _targetWheelAngle);
+            _startWheelAngle = _currentWheelAngle;
+            _lastTickedSlotIndex = -1;
+
             if (useTimedSpin)
             {
                 _pendingPresentationResult = result;
@@ -159,13 +198,20 @@ namespace GoldAndGore.UI
                 _isPlayingSpinAnimation = true;
                 if (_outcomeSummaryText != null)
                 {
-                    _outcomeSummaryText.text = $"Spinning the wheel... (Bet {chosenColour.ToString().ToUpperInvariant()})";
+                    _outcomeSummaryText.text = $"Spinning the 37-pocket European wheel... (Bet {chosenColour.ToString().ToUpperInvariant()})";
                 }
 
                 RefreshButtonInteractability();
             }
             else
             {
+                _currentWheelAngle = _targetWheelAngle;
+                if (_rouletteWheelDiscTransform != null)
+                {
+                    _rouletteWheelDiscTransform.localEulerAngles = new Vector3(0f, 0f, _currentWheelAngle);
+                }
+
+                PlayWheelOutcomeAudio(result);
                 DisplayAuthoritativeResult(result);
                 RefreshMenuState();
             }
@@ -182,20 +228,49 @@ namespace GoldAndGore.UI
             float duration = Mathf.Max(0.01f, _wheelSpinDurationSeconds);
             float t = Mathf.Clamp01(_spinTimer / duration);
 
-            // Cycle preview colours during spin, then settle on the already-determined authoritative RolledColour
-            int cycleIndex = Mathf.FloorToInt(t * 14f) % 3;
-            RouletteColour previewColour = t >= 0.85f
-                ? _pendingPresentationResult.RolledColour
-                : (RouletteColour)cycleIndex;
+            // Smooth cubic deceleration onto the authoritative winning pocket
+            float easeOut = 1f - Mathf.Pow(1f - t, 3.2f);
+            _currentWheelAngle = Mathf.Lerp(_startWheelAngle, _targetWheelAngle, easeOut);
+            if (_rouletteWheelDiscTransform != null)
+            {
+                _rouletteWheelDiscTransform.localEulerAngles = new Vector3(0f, 0f, _currentWheelAngle);
+            }
 
-            ApplyWheelVisualColour(previewColour, isSpinning: t < 1f);
+            EuropeanRoulettePocket pocketUnderPointer = RouletteWheelVisualGenerator.GetPocketUnderTopPointer(_currentWheelAngle);
+            if (pocketUnderPointer.WheelSlotIndex != _lastTickedSlotIndex)
+            {
+                _lastTickedSlotIndex = pocketUnderPointer.WheelSlotIndex;
+                GameAudioPresenter.Instance?.PlayRouletteTick(Mathf.Lerp(1.22f, 0.85f, t));
+            }
+
+            ApplyWheelVisualPocket(pocketUnderPointer, isSpinning: t < 1f);
 
             if (_spinTimer >= duration)
             {
+                _currentWheelAngle = _targetWheelAngle;
+                if (_rouletteWheelDiscTransform != null)
+                {
+                    _rouletteWheelDiscTransform.localEulerAngles = new Vector3(0f, 0f, _currentWheelAngle);
+                }
+
                 _isPlayingSpinAnimation = false;
+                PlayWheelOutcomeAudio(_pendingPresentationResult);
                 _gamblingController?.CompleteWheelPresentation();
                 DisplayAuthoritativeResult(_pendingPresentationResult);
                 RefreshMenuState();
+            }
+        }
+
+        private static void PlayWheelOutcomeAudio(GambleResult result)
+        {
+            if (result.IsWin || result.IsConsolationGain)
+            {
+                bool isGreenJackpot = result.IsWin && result.ChosenColour == RouletteColour.Green;
+                GameAudioPresenter.Instance?.PlayRouletteWin(isGreenJackpot);
+            }
+            else
+            {
+                GameAudioPresenter.Instance?.PlayRouletteLoss();
             }
         }
 
@@ -239,22 +314,37 @@ namespace GoldAndGore.UI
 
         private void DisplayAuthoritativeResult(GambleResult result)
         {
-            ApplyWheelVisualColour(result.RolledColour, isSpinning: false);
+            ApplyWheelVisualPocket(_targetPocket, isSpinning: false);
 
             if (_outcomeSummaryText == null)
             {
                 return;
             }
 
-            string outcomeLabel = result.IsWin ? "<color=#44FF66>WIN!</color>" : "<color=#FF5555>LOSS!</color>";
+            string outcomeLabel;
+            if (result.IsWin)
+            {
+                outcomeLabel = result.ChosenColour == RouletteColour.Green
+                    ? $"<color=#44FF66><b>GREEN JACKPOT WIN! ({result.ColourMultiplier * 100f:F0}% Stat Added!)</b></color>"
+                    : "<color=#44FF66><b>WIN! (100% Stat Added!)</b></color>";
+            }
+            else if (result.IsConsolationGain)
+            {
+                outcomeLabel = "<color=#FFD24C><b>WHEEL MISSED — CONSOLATION (+25% Stat Added!)</b></color>";
+            }
+            else
+            {
+                outcomeLabel = "<color=#FF5555><b>UNLUCKY LOSS! (10% Penalty Roll — Stat Lost!)</b></color>";
+            }
+
             string sign = result.FinalStatDelta >= 0f ? "+" : string.Empty;
             string formattedDelta = FormatStatValue(result.AffectedStat, result.FinalStatDelta, includeSign: true);
             string formattedBefore = FormatStatValue(result.AffectedStat, result.StatValueBefore, includeSign: false);
             string formattedAfter = FormatStatValue(result.AffectedStat, result.StatValueAfter, includeSign: false);
 
             _outcomeSummaryText.text =
-                $"{outcomeLabel} Rolled <b>{result.RolledColour.ToString().ToUpperInvariant()}</b> " +
-                $"(Bet {result.ChosenColour} x{result.ColourMultiplier:F0}) — " +
+                $"{outcomeLabel}\nRolled <b>#{_targetPocket.PocketNumber} {result.RolledColour.ToString().ToUpperInvariant()}</b> " +
+                $"(Bet {result.ChosenColour}) — " +
                 $"<b>{result.AffectedStat}</b> {sign}{formattedDelta} ({formattedBefore} → {formattedAfter})";
         }
 
@@ -282,13 +372,14 @@ namespace GoldAndGore.UI
             }
         }
 
-        private void ApplyWheelVisualColour(RouletteColour colour, bool isSpinning)
+        private void ApplyWheelVisualPocket(EuropeanRoulettePocket pocket, bool isSpinning)
         {
+            RouletteColour colour = pocket.Colour;
             if (_wheelPocketDisplayText != null)
             {
                 _wheelPocketDisplayText.text = isSpinning
-                    ? $"WHEEL: [ {colour.ToString().ToUpperInvariant()} ... ]"
-                    : $"WHEEL LANDED ON: [ {colour.ToString().ToUpperInvariant()} ]";
+                    ? $"WHEEL: [ #{pocket.PocketNumber} {colour.ToString().ToUpperInvariant()} ... ]"
+                    : $"WHEEL LANDED ON: [ #{pocket.PocketNumber} {colour.ToString().ToUpperInvariant()} ]";
             }
 
             if (_wheelPocketBannerImage != null)
@@ -319,6 +410,11 @@ namespace GoldAndGore.UI
             if (isFractionPercent)
             {
                 return $"{value * 100f:F1}%";
+            }
+
+            if (stat == StatType.GoldMultiplier)
+            {
+                return $"{value:F2}x";
             }
 
             return $"{value:F2}";

@@ -4,16 +4,14 @@ using GoldAndGore.Enemies;
 using GoldAndGore.Player;
 using GoldAndGore.Stats;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace GoldAndGore.Presentation
 {
     /// <summary>
     /// Bridges authoritative gameplay state from <see cref="PlayerActor"/> (Rio) or <see cref="EnemyActor"/>
     /// (Free Medieval 3D People Low Poly Pack) to a Unity <see cref="Animator"/> and forwards melee Animation Events.
-    /// When no <see cref="RuntimeAnimatorController"/> is assigned, drives an upright, vector-aligned procedural
-    /// skeletal animation across the rig's leg, knee, arm, forearm, hand, and spine bones—eliminating T-poses
-    /// on both enemies and the player's ground shadow, and preventing pool-respawn distortion.
+    /// Drives procedural skeletal animations (Walk, Run, Dash lunge, Attack Windup/Slash/Recovery, Parry cross-guard block,
+    /// Stunned stagger, and Death), plus crimson-white material Hit Flashes and Gore Death VFX.
     /// </summary>
     public sealed class CharacterAnimatorBridge : MonoBehaviour
     {
@@ -23,6 +21,10 @@ namespace GoldAndGore.Presentation
         public static readonly int HitTriggerHash = Animator.StringToHash("Hit");
         public static readonly int IsDeadHash = Animator.StringToHash("IsDead");
         public static readonly int AttackSpeedMultiplierHash = Animator.StringToHash("AttackSpeedMultiplier");
+
+        private static readonly int BaseColorShaderId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorShaderId = Shader.PropertyToID("_Color");
+        private static readonly Color HitFlashTintColor = new Color(1f, 0.25f, 0.22f, 1f);
 
         private struct LimbBoneBinding
         {
@@ -112,7 +114,7 @@ namespace GoldAndGore.Presentation
         [SerializeField]
         private EnemyActor _enemyActor;
 
-        [Header("Procedural Skeletal Settings")]
+        [Header("Procedural Skeletal & Hit Flash Settings")]
         [SerializeField]
         private bool _enableProceduralFallback = true;
 
@@ -131,15 +133,26 @@ namespace GoldAndGore.Presentation
         [SerializeField]
         private float _deathPitchDegrees = -85f;
 
+        [SerializeField]
+        [Min(0.02f)]
+        private float _hitFlashDurationSeconds = 0.14f;
+
         private Vector3 _baseLocalPosition;
         private Quaternion _baseLocalRotation = Quaternion.identity;
         private float _walkPhase;
+        private float _stunWobblePhase;
         private float _currentNormalizedSpeed;
+        private float _hitFlashTimer;
+        private bool _isHitFlashing;
         private bool _lastRecordedDeadState;
         private bool _hasCapturedOriginalRestPose;
         private bool _isInitialized;
 
-        // Skeletal bindings (supports both Free Medieval 3D People and Rio bone hierarchies)
+        private Renderer[] _cachedRenderers;
+        private Color[] _originalRendererColors;
+        private MaterialPropertyBlock _hitFlashPropertyBlock;
+
+        // Skeletal bindings
         private bool _hasRigBones;
         private LimbBoneBinding _thighL;
         private LimbBoneBinding _calfL;
@@ -162,13 +175,11 @@ namespace GoldAndGore.Presentation
         private Vector3 _smoothedLowerArmRDir = new Vector3(0.14f, -0.35f, 0.92f).normalized;
         private float _smoothedSpineYaw;
 
-        private GameObject _shadowWeaponInstance;
-        private WeaponDefinition _boundShadowWeaponDef;
-
         public bool HasActiveAnimatorController =>
             _animator != null && _animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null;
 
         public bool HasProceduralRigBones => _hasRigBones;
+        public bool IsHitFlashActive => _isHitFlashing && _hitFlashTimer > 0f;
         public float LastSyncedMoveSpeed => _currentNormalizedSpeed;
         public bool LastSyncedDeadState => _lastRecordedDeadState;
 
@@ -224,7 +235,6 @@ namespace GoldAndGore.Presentation
                     : (transform.childCount > 0 ? transform.GetChild(0) : null);
             }
 
-            // Capture original rest pose ONLY ONCE before any procedural animation rotates bones
             if (!_hasCapturedOriginalRestPose)
             {
                 if (_proceduralVisualTarget != null)
@@ -234,6 +244,7 @@ namespace GoldAndGore.Presentation
                 }
 
                 CaptureOriginalRigBones();
+                CacheCharacterRenderers();
                 _hasCapturedOriginalRestPose = true;
             }
 
@@ -251,7 +262,6 @@ namespace GoldAndGore.Presentation
             _lastRecordedDeadState = _health != null && !_health.IsAlive;
             _isInitialized = true;
 
-            // Immediately apply the upright non-T-pose combat stance on initialization
             if (!HasActiveAnimatorController && _enableProceduralFallback && !_lastRecordedDeadState)
             {
                 ApplyProceduralFallback(isDead: false, isMoving: false, moveSpeed: 0f, deltaTime: 1f);
@@ -261,9 +271,11 @@ namespace GoldAndGore.Presentation
         public void ResetPresentationForPool()
         {
             _walkPhase = 0f;
+            _stunWobblePhase = 0f;
             _currentNormalizedSpeed = 0f;
             _lastRecordedDeadState = false;
             _smoothedSpineYaw = 0f;
+            ClearHitFlash();
 
             _smoothedUpperArmLDir = new Vector3(-0.24f, -0.94f, 0.14f).normalized;
             _smoothedLowerArmLDir = new Vector3(-0.16f, -0.45f, 0.88f).normalized;
@@ -296,7 +308,7 @@ namespace GoldAndGore.Presentation
                 Initialize();
             }
 
-            EnsurePlayerShadowWeaponMounted();
+            TickHitFlash(deltaTime);
 
             bool isDead = _health != null && !_health.IsAlive;
             _lastRecordedDeadState = isDead;
@@ -369,7 +381,7 @@ namespace GoldAndGore.Presentation
                 Vector3 targetPos = _baseLocalPosition;
                 if (isMoving)
                 {
-                    float speedFactor = Mathf.Clamp(moveSpeed / 4.2f, 0.55f, 2.2f);
+                    float speedFactor = Mathf.Clamp(moveSpeed / 4.2f, 0.55f, 2.6f);
                     _walkPhase += deltaTime * _walkCycleFrequency * speedFactor;
                     targetPos.y += Mathf.Abs(Mathf.Sin(_walkPhase)) * _walkBobAmplitude;
                 }
@@ -389,10 +401,15 @@ namespace GoldAndGore.Presentation
                 return;
             }
 
+            bool isPlayerDashing = _playerMovement != null && _playerMovement.IsDashing;
+            bool isPlayerParrying = _weaponController != null && _weaponController.IsParrying;
+            bool isEnemyStunned = _enemyActor != null && _enemyActor.CurrentState == EnemyAIState.Stunned;
+
             // 1. Leg & Knee Stride Directions (in character root space: +X right, +Y up, +Z forward)
+            float strideMult = isPlayerDashing ? 1.35f : 1f;
             float sinPhase = isMoving ? Mathf.Sin(_walkPhase) : 0f;
-            float leftThighDeg = sinPhase * _legStrideDegrees;
-            float rightThighDeg = -sinPhase * _legStrideDegrees;
+            float leftThighDeg = sinPhase * _legStrideDegrees * strideMult;
+            float rightThighDeg = -sinPhase * _legStrideDegrees * strideMult;
 
             float leftKneeBendDeg = isMoving ? (Mathf.Max(0f, -Mathf.Sin(_walkPhase + 0.35f)) * _kneeFlexDegrees + 6f) : 4f;
             float rightKneeBendDeg = isMoving ? (Mathf.Max(0f, Mathf.Sin(_walkPhase + 0.35f)) * _kneeFlexDegrees + 6f) : 4f;
@@ -412,7 +429,7 @@ namespace GoldAndGore.Presentation
             _calfL.AlignToRootSpaceDirection(transform, leftCalfDir, leftThighDeg - leftKneeBendDeg);
             _calfR.AlignToRootSpaceDirection(transform, rightCalfDir, rightThighDeg - rightKneeBendDeg);
 
-            // 2. Arms & Forearms (Lowered from T-pose to the sides of the body, swinging with walk and cleaving on attack)
+            // 2. Arms & Forearms (Lowered from T-pose, with Walk, Dash, Parry, Stunned, and Attack poses)
             float armWalkSwingZ = isMoving ? (sinPhase * 0.36f) : 0f;
 
             Vector3 targetUpperArmLDir = new Vector3(-0.24f, -0.94f, -armWalkSwingZ + 0.12f).normalized;
@@ -421,7 +438,6 @@ namespace GoldAndGore.Presentation
             Vector3 targetLowerArmRDir = new Vector3(0.14f, -0.32f, 0.93f).normalized;
             float targetSpineYaw = isMoving ? (-sinPhase * 5f) : 0f;
 
-            // Check attack state from either EnemyActor OR Player's MeleeWeaponController
             bool isAttackWindup = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackWindup) ||
                                   (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Windup);
 
@@ -431,9 +447,36 @@ namespace GoldAndGore.Presentation
             bool isAttackRecover = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackRecover) ||
                                    (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Recovery);
 
-            if (isAttackWindup)
+            if (isEnemyStunned)
             {
-                // Raise right striking arm high up and back to telegraph the blow
+                _stunWobblePhase += deltaTime * 14f;
+                float wobble = Mathf.Sin(_stunWobblePhase);
+                targetUpperArmRDir = new Vector3(0.45f, -0.68f, -0.38f + (wobble * 0.25f)).normalized;
+                targetLowerArmRDir = new Vector3(0.35f, -0.45f, 0.25f).normalized;
+                targetUpperArmLDir = new Vector3(-0.45f, -0.68f, -0.38f - (wobble * 0.25f)).normalized;
+                targetLowerArmLDir = new Vector3(-0.35f, -0.45f, 0.25f).normalized;
+                targetSpineYaw = wobble * 24f;
+            }
+            else if (isPlayerParrying)
+            {
+                // Cross-guard parry block across the chest
+                targetUpperArmRDir = new Vector3(-0.06f, 0.18f, 0.96f).normalized;
+                targetLowerArmRDir = new Vector3(-0.72f, 0.42f, 0.55f).normalized;
+                targetUpperArmLDir = new Vector3(-0.22f, -0.35f, 0.91f).normalized;
+                targetLowerArmLDir = new Vector3(0.15f, 0.15f, 0.97f).normalized;
+                targetSpineYaw = -12f;
+            }
+            else if (isPlayerDashing)
+            {
+                // Streamlined runner's dash tuck
+                targetUpperArmRDir = new Vector3(0.32f, -0.78f, -0.48f).normalized;
+                targetLowerArmRDir = new Vector3(0.18f, -0.25f, 0.95f).normalized;
+                targetUpperArmLDir = new Vector3(-0.32f, -0.78f, -0.48f).normalized;
+                targetLowerArmLDir = new Vector3(-0.18f, -0.25f, 0.95f).normalized;
+                targetSpineYaw = 0f;
+            }
+            else if (isAttackWindup)
+            {
                 targetUpperArmRDir = new Vector3(0.42f, 0.72f, -0.35f).normalized;
                 targetLowerArmRDir = new Vector3(0.18f, 0.88f, 0.22f).normalized;
                 targetUpperArmLDir = new Vector3(-0.32f, -0.85f, -0.25f).normalized;
@@ -442,7 +485,6 @@ namespace GoldAndGore.Presentation
             }
             else if (isAttackActive)
             {
-                // Cleave right arm forcefully forward and across the front
                 targetUpperArmRDir = new Vector3(-0.18f, -0.22f, 0.96f).normalized;
                 targetLowerArmRDir = new Vector3(-0.42f, -0.30f, 0.86f).normalized;
                 targetUpperArmLDir = new Vector3(-0.38f, -0.82f, -0.35f).normalized;
@@ -463,7 +505,6 @@ namespace GoldAndGore.Presentation
             _smoothedLowerArmRDir = Vector3.Slerp(_smoothedLowerArmRDir, targetLowerArmRDir, blend).normalized;
             _smoothedSpineYaw = Mathf.Lerp(_smoothedSpineYaw, targetSpineYaw, blend);
 
-            // Apply spine twist first (pure horizontal yaw around character Up so the torso stays upright!)
             if (_spine01 != null && _spine01.parent != null)
             {
                 Vector3 localUp = _spine01.parent.InverseTransformDirection(transform.up);
@@ -476,20 +517,122 @@ namespace GoldAndGore.Presentation
                 _spine02.localRotation = Quaternion.AngleAxis(_smoothedSpineYaw * 0.5f, localUp) * _spine02RestLocal;
             }
 
-            // Apply upper arms then forearms in parent-to-child order
-            float rightArmFallbackDeg = isAttackWindup ? -110f : (isAttackActive ? 55f : (-sinPhase * 25f));
+            float rightArmFallbackDeg = isAttackWindup ? -110f : (isAttackActive ? 55f : (isPlayerParrying ? -65f : (-sinPhase * 25f)));
             _upperArmL.AlignToRootSpaceDirection(transform, _smoothedUpperArmLDir, sinPhase * 25f);
             _lowerArmL.AlignToRootSpaceDirection(transform, _smoothedLowerArmLDir, -25f);
             _upperArmR.AlignToRootSpaceDirection(transform, _smoothedUpperArmRDir, rightArmFallbackDeg);
             _lowerArmR.AlignToRootSpaceDirection(transform, _smoothedLowerArmRDir, -25f);
         }
 
+        private void CacheCharacterRenderers()
+        {
+            _cachedRenderers = GetComponentsInChildren<Renderer>(includeInactive: true);
+            _originalRendererColors = new Color[_cachedRenderers.Length];
+            _hitFlashPropertyBlock = new MaterialPropertyBlock();
+
+            for (int i = 0; i < _cachedRenderers.Length; i++)
+            {
+                Renderer r = _cachedRenderers[i];
+                Color baseCol = Color.white;
+                if (r != null && r.sharedMaterial != null)
+                {
+                    if (r.sharedMaterial.HasProperty(BaseColorShaderId))
+                    {
+                        baseCol = r.sharedMaterial.GetColor(BaseColorShaderId);
+                    }
+                    else if (r.sharedMaterial.HasProperty(ColorShaderId))
+                    {
+                        baseCol = r.sharedMaterial.GetColor(ColorShaderId);
+                    }
+                }
+
+                _originalRendererColors[i] = baseCol;
+            }
+        }
+
+        private void TriggerHitFlash()
+        {
+            if (_cachedRenderers == null || _cachedRenderers.Length == 0)
+            {
+                CacheCharacterRenderers();
+            }
+
+            _hitFlashTimer = Mathf.Max(0.02f, _hitFlashDurationSeconds);
+            _isHitFlashing = true;
+            ApplyHitFlashBlend(1f);
+        }
+
+        private void TickHitFlash(float deltaTime)
+        {
+            if (!_isHitFlashing)
+            {
+                return;
+            }
+
+            if (deltaTime > 0f)
+            {
+                _hitFlashTimer -= deltaTime;
+            }
+
+            if (_hitFlashTimer <= 0f)
+            {
+                ClearHitFlash();
+                return;
+            }
+
+            float t = Mathf.Clamp01(_hitFlashTimer / Mathf.Max(0.02f, _hitFlashDurationSeconds));
+            ApplyHitFlashBlend(t);
+        }
+
+        private void ApplyHitFlashBlend(float flashIntensity01)
+        {
+            if (_cachedRenderers == null || _hitFlashPropertyBlock == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < _cachedRenderers.Length; i++)
+            {
+                Renderer r = _cachedRenderers[i];
+                if (r == null)
+                {
+                    continue;
+                }
+
+                Color original = (i < _originalRendererColors.Length) ? _originalRendererColors[i] : Color.white;
+                Color tinted = Color.Lerp(original, HitFlashTintColor, flashIntensity01);
+
+                r.GetPropertyBlock(_hitFlashPropertyBlock);
+                _hitFlashPropertyBlock.SetColor(BaseColorShaderId, tinted);
+                _hitFlashPropertyBlock.SetColor(ColorShaderId, tinted);
+                r.SetPropertyBlock(_hitFlashPropertyBlock);
+            }
+        }
+
+        private void ClearHitFlash()
+        {
+            _hitFlashTimer = 0f;
+            if (!_isHitFlashing || _cachedRenderers == null)
+            {
+                _isHitFlashing = false;
+                return;
+            }
+
+            _isHitFlashing = false;
+            for (int i = 0; i < _cachedRenderers.Length; i++)
+            {
+                Renderer r = _cachedRenderers[i];
+                if (r != null)
+                {
+                    r.SetPropertyBlock(null);
+                }
+            }
+        }
+
         private void CaptureOriginalRigBones()
         {
-            Transform searchRoot = _proceduralVisualTarget != null ? _proceduralVisualTarget : transform;
-            Transform[] allTransforms = searchRoot.GetComponentsInChildren<Transform>(includeInactive: true);
+            Transform[] allTransforms = transform.GetComponentsInChildren<Transform>(includeInactive: true);
 
-            // Supports both Free Medieval 3D People Low Poly Pack and Rio.fbx bone names
             Transform thighL = FindBone(allTransforms, "Thigh_L", "thigh_stretch.l", "UpLeg_L", "LeftUpLeg");
             Transform calfL = FindBone(allTransforms, "Calf_L", "leg_stretch.l", "Leg_L", "LeftLeg");
             Transform footL = FindBone(allTransforms, "Foot_L", "foot.l", "LeftFoot");
@@ -508,6 +651,22 @@ namespace GoldAndGore.Presentation
 
             _spine01 = FindBone(allTransforms, "Spine_01", "spine_01.x", "Spine1", "Spine");
             _spine02 = FindBone(allTransforms, "Spine_02", "spine_02.x", "Spine2", "Chest");
+
+            if (_handR != null)
+            {
+                Transform oldDupSword = _handR.Find("Rio_ShadowWeapon");
+                if (oldDupSword != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        Destroy(oldDupSword.gameObject);
+                    }
+                    else
+                    {
+                        DestroyImmediate(oldDupSword.gameObject);
+                    }
+                }
+            }
 
             _thighL = LimbBoneBinding.Capture(transform, thighL, calfL);
             _calfL = LimbBoneBinding.Capture(transform, calfL, footL);
@@ -544,57 +703,6 @@ namespace GoldAndGore.Presentation
             if (_spine02 != null) _spine02.localRotation = _spine02RestLocal;
         }
 
-        private void EnsurePlayerShadowWeaponMounted()
-        {
-            if (_playerMovement == null || _weaponController == null || _handR == null)
-            {
-                return;
-            }
-
-            WeaponDefinition currentWeapon = _weaponController.EquippedWeapon;
-            if (currentWeapon == _boundShadowWeaponDef)
-            {
-                return;
-            }
-
-            if (_shadowWeaponInstance != null)
-            {
-                if (Application.isPlaying)
-                {
-                    Destroy(_shadowWeaponInstance);
-                }
-                else
-                {
-                    DestroyImmediate(_shadowWeaponInstance);
-                }
-
-                _shadowWeaponInstance = null;
-            }
-
-            _boundShadowWeaponDef = currentWeapon;
-            if (_boundShadowWeaponDef == null || _boundShadowWeaponDef.VisualPrefab == null)
-            {
-                return;
-            }
-
-            _shadowWeaponInstance = Instantiate(_boundShadowWeaponDef.VisualPrefab, _handR);
-            _shadowWeaponInstance.name = "Rio_ShadowWeapon";
-            _shadowWeaponInstance.transform.localPosition = Vector3.zero;
-            _shadowWeaponInstance.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-
-            Collider[] cols = _shadowWeaponInstance.GetComponentsInChildren<Collider>(includeInactive: true);
-            for (int i = 0; i < cols.Length; i++)
-            {
-                cols[i].enabled = false;
-            }
-
-            Renderer[] renderers = _shadowWeaponInstance.GetComponentsInChildren<Renderer>(includeInactive: true);
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                renderers[i].shadowCastingMode = ShadowCastingMode.ShadowsOnly;
-            }
-        }
-
         private static Transform FindBone(Transform[] transforms, params string[] candidateNames)
         {
             for (int i = 0; i < transforms.Length; i++)
@@ -628,6 +736,8 @@ namespace GoldAndGore.Presentation
 
         private void OnDamaged(float damageAmount, object source)
         {
+            TriggerHitFlash();
+
             if (HasActiveAnimatorController && _health != null && _health.IsAlive)
             {
                 _animator.SetTrigger(HitTriggerHash);
@@ -637,6 +747,11 @@ namespace GoldAndGore.Presentation
         private void OnDied(object killer)
         {
             _lastRecordedDeadState = true;
+            if (_enemyActor != null)
+            {
+                CombatVfxSpawner.SpawnGoreDeathVfx(transform.position);
+            }
+
             if (HasActiveAnimatorController)
             {
                 _animator.SetBool(IsDeadHash, true);

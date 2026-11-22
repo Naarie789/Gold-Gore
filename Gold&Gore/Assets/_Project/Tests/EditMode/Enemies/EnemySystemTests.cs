@@ -157,7 +157,10 @@ namespace GoldAndGore.Tests.EditMode.Enemies
                 pool.Release(enemy);
                 Assert.AreEqual(0, wallet.CurrentGold);
 
-                // 2) Re-acquire the pooled enemy, initialize for wave 2 (gold x2 = 30), and kill it
+                // 2) Re-acquire the pooled enemy, initialize for wave 2 (gold x2 = 30), boost player GoldMultiplier to 1.50x -> 45 gold!
+                playerHealth.StatProvider.AddModifier(new StatModifier(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.50f));
+                Assert.AreEqual(1.50f, playerHealth.StatProvider.GetValue(StatType.GoldMultiplier), 0.001f);
+
                 var wave2Scaling = new EnemyWaveScaleMultipliers(waveNumber: 2, goldRewardMultiplier: 2f);
                 EnemyActor reused = pool.Acquire(def, Vector3.zero, Quaternion.identity);
                 Assert.AreSame(enemy, reused);
@@ -173,12 +176,12 @@ namespace GoldAndGore.Tests.EditMode.Enemies
                 Assert.IsTrue(reused.IsAlive);
                 Assert.AreEqual(30f, reused.Health.CurrentHealth, 0.001f);
 
-                // Confirm kill -> awards 30 gold exactly once
+                // Confirm kill -> awards 30 * 1.50 = 45 gold exactly once
                 reused.Health.ApplyDamage(50f);
                 reused.Health.ApplyDamage(50f); // Duplicate lethal damage must not award extra gold
                 reused.DespawnToPool();          // Subsequent despawn must not award extra gold
 
-                Assert.AreEqual(30, wallet.CurrentGold);
+                Assert.AreEqual(45, wallet.CurrentGold);
                 pool.Release(reused);
             }
             finally

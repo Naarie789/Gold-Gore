@@ -1,7 +1,7 @@
 namespace GoldAndGore.Stats
 {
     /// <summary>
-    /// The ten core attributes in Gold and Gore.
+    /// The core attributes in Gold and Gore (10 combat/survival stats + Gold/Kill multiplier).
     /// </summary>
     public enum StatType
     {
@@ -14,6 +14,7 @@ namespace GoldAndGore.Stats
         CriticalDamage = 6,
         MovementSpeed = 7,
         LifeSteal = 8,
-        HealthRegeneration = 9
+        HealthRegeneration = 9,
+        GoldMultiplier = 10
     }
 }

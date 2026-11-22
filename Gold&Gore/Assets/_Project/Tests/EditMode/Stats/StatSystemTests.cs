@@ -25,6 +25,7 @@ namespace GoldAndGore.Tests.EditMode.Stats
             Assert.AreEqual(6f, stats.GetValue(StatType.MovementSpeed), 0.001f);
             Assert.AreEqual(0f, stats.GetValue(StatType.LifeSteal), 0.001f);
             Assert.AreEqual(1.5f, stats.GetValue(StatType.HealthRegeneration), 0.001f);
+            Assert.AreEqual(1.0f, stats.GetValue(StatType.GoldMultiplier), 0.001f);
         }
 
         [Test]

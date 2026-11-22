@@ -62,9 +62,13 @@ namespace GoldAndGore.Enemies
 
         private Transform _targetTransform;
         private IDamageable _targetDamageable;
+        private MeleeWeaponController _targetWeaponController;
 
         private EnemyAIState _currentState = EnemyAIState.Idle;
         private Vector3 _smoothedMoveDirection = Vector3.forward;
+        private Vector3 _lastRecordedPosition;
+        private float _stuckTimer;
+        private float _offMeshBridgeTimer;
         private float _verticalVelocity;
         private float _stateTimer;
         private float _stunRemaining;
@@ -141,11 +145,27 @@ namespace GoldAndGore.Enemies
             _spawnWaveNumber = waveScaling.WaveNumber;
             _spawnGenerationId = spawnGenerationId;
 
+            // Scale Bosses (1.35x) and Elites (1.15x) so they stand out visually in the arena
+            float archetypeScale = 1f;
+            if (_definition.Category == EnemyArchetypeCategory.Boss)
+            {
+                archetypeScale = 1.35f;
+            }
+            else if (_definition.Category == EnemyArchetypeCategory.Elite)
+            {
+                archetypeScale = 1.15f;
+            }
+
+            transform.localScale = new Vector3(archetypeScale, archetypeScale, archetypeScale);
+
             _stats = EnemyRuntimeStatsFactory.CreateRuntimeStats(_definition, waveScaling);
             _scaledGoldReward = EnemyRuntimeStatsFactory.CalculateScaledGoldReward(_definition, waveScaling);
 
             _targetTransform = targetTransform;
             _targetDamageable = targetDamageable;
+            _targetWeaponController = targetTransform != null
+                ? targetTransform.GetComponentInParent<MeleeWeaponController>()
+                : null;
             _goldWallet = goldWallet;
             _runStateProvider = runStateProvider;
             _damageCalculator = damageCalculator ?? new DamageCalculator();
@@ -156,7 +176,10 @@ namespace GoldAndGore.Enemies
             _stateTimer = 0f;
             _stunRemaining = 0f;
             _navPathTimer = 0f;
+            _stuckTimer = 0f;
+            _offMeshBridgeTimer = 0f;
             _verticalVelocity = 0f;
+            _lastRecordedPosition = transform.position;
             _smoothedMoveDirection = transform.forward.sqrMagnitude > 0.01f ? transform.forward : Vector3.forward;
 
             _health.Team = CombatTeam.Enemy;
@@ -184,6 +207,9 @@ namespace GoldAndGore.Enemies
         {
             _targetTransform = targetTransform;
             _targetDamageable = targetDamageable;
+            _targetWeaponController = targetTransform != null
+                ? targetTransform.GetComponentInParent<MeleeWeaponController>()
+                : null;
         }
 
         public void ApplyStun(float durationSeconds)
@@ -304,6 +330,20 @@ namespace GoldAndGore.Enemies
             }
 
             float moveSpeed = _stats.GetValue(StatType.MovementSpeed);
+
+            // If bridging across a disconnected NavMesh seam/curb, step directly across ground until timer completes
+            if (_offMeshBridgeTimer > 0f)
+            {
+                _offMeshBridgeTimer -= deltaTime;
+                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: true);
+
+                if (_offMeshBridgeTimer <= 0f)
+                {
+                    BindAndWarpNavAgent();
+                }
+                return;
+            }
+
             if (CanUseNavAgent())
             {
                 _navAgent.speed = moveSpeed;
@@ -318,6 +358,36 @@ namespace GoldAndGore.Enemies
                     _navAgent.SetDestination(_targetTransform.position);
                 }
 
+                // Detect if the NavMesh path is partial/invalid or if the enemy is stuck at a disconnected NavMesh seam
+                float movedDist = (transform.position - _lastRecordedPosition).magnitude;
+                _lastRecordedPosition = transform.position;
+                float actualSpeed = deltaTime > 0.0001f ? (movedDist / deltaTime) : moveSpeed;
+
+                bool pathDisconnected = !_navAgent.pathPending &&
+                                        (_navAgent.pathStatus == NavMeshPathStatus.PathPartial ||
+                                         _navAgent.pathStatus == NavMeshPathStatus.PathInvalid);
+
+                bool reachedPartialEdge = pathDisconnected && _navAgent.remainingDistance <= (_definition.StoppingDistance + 0.75f);
+                bool physicallyStuck = actualSpeed < (moveSpeed * 0.15f);
+
+                if (reachedPartialEdge || physicallyStuck)
+                {
+                    _stuckTimer += deltaTime;
+                    if (_stuckTimer >= 0.30f)
+                    {
+                        // Bridge across the disconnected NavMesh seam using direct ground-snapped movement
+                        _stuckTimer = 0f;
+                        _offMeshBridgeTimer = 0.65f;
+                        _navAgent.enabled = false;
+                        MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: true);
+                        return;
+                    }
+                }
+                else
+                {
+                    _stuckTimer = 0f;
+                }
+
                 // Face the NavMesh path steering direction smoothly while staying strictly upright
                 Vector3 desiredVel = _navAgent.desiredVelocity;
                 desiredVel.y = 0f;
@@ -326,47 +396,75 @@ namespace GoldAndGore.Enemies
             }
             else if (flatDistance > 0.001f)
             {
-                Vector3 desiredDir = flatToTarget / flatDistance;
-                Vector3 steeredDir = _enableObstacleAvoidance
-                    ? ComputeObstacleAvoidanceDirection(desiredDir)
-                    : desiredDir;
+                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: false);
+            }
+        }
 
-                _smoothedMoveDirection = Vector3.Slerp(
-                    _smoothedMoveDirection,
-                    steeredDir,
-                    Mathf.Clamp01(deltaTime * 12f));
+        private void MoveDirectlyWithObstacleAvoidanceAndGroundSnap(
+            Vector3 flatToTarget,
+            float flatDistance,
+            float moveSpeed,
+            float deltaTime,
+            bool snapToGround)
+        {
+            if (flatDistance <= 0.001f)
+            {
+                return;
+            }
 
-                if (_smoothedMoveDirection.sqrMagnitude < 0.001f)
+            Vector3 desiredDir = flatToTarget / flatDistance;
+            Vector3 steeredDir = _enableObstacleAvoidance
+                ? ComputeObstacleAvoidanceDirection(desiredDir)
+                : desiredDir;
+
+            _smoothedMoveDirection = Vector3.Slerp(
+                _smoothedMoveDirection,
+                steeredDir,
+                Mathf.Clamp01(deltaTime * 12f));
+
+            if (_smoothedMoveDirection.sqrMagnitude < 0.001f)
+            {
+                _smoothedMoveDirection = desiredDir;
+            }
+            else
+            {
+                _smoothedMoveDirection.y = 0f;
+                _smoothedMoveDirection.Normalize();
+            }
+
+            RotateTowardsHorizontal(_smoothedMoveDirection, deltaTime);
+            Vector3 horizontalStep = _smoothedMoveDirection * (moveSpeed * deltaTime);
+
+            if (_characterController != null && _characterController.enabled)
+            {
+                if (_characterController.isGrounded && _verticalVelocity < 0f)
                 {
-                    _smoothedMoveDirection = desiredDir;
+                    _verticalVelocity = -2f;
                 }
                 else
                 {
-                    _smoothedMoveDirection.y = 0f;
-                    _smoothedMoveDirection.Normalize();
+                    _verticalVelocity += GravityAcceleration * deltaTime;
                 }
 
-                RotateTowardsHorizontal(_smoothedMoveDirection, deltaTime);
-                Vector3 horizontalStep = _smoothedMoveDirection * (moveSpeed * deltaTime);
-
-                if (_characterController != null && _characterController.enabled)
+                Vector3 fullDisplacement = horizontalStep + (Vector3.up * (_verticalVelocity * deltaTime));
+                _characterController.Move(fullDisplacement);
+            }
+            else
+            {
+                Vector3 nextPos = transform.position + horizontalStep;
+                if (snapToGround)
                 {
-                    if (_characterController.isGrounded && _verticalVelocity < 0f)
+                    Vector3 rayOrigin = nextPos + (Vector3.up * 4f);
+                    if (Physics.Raycast(rayOrigin, Vector3.down, out RaycastHit groundHit, 12f, ~0, QueryTriggerInteraction.Ignore))
                     {
-                        _verticalVelocity = -2f;
+                        if (groundHit.normal.y >= 0.45f && groundHit.collider.transform.root != transform.root)
+                        {
+                            nextPos.y = Mathf.MoveTowards(transform.position.y, groundHit.point.y, 6f * deltaTime);
+                        }
                     }
-                    else
-                    {
-                        _verticalVelocity += GravityAcceleration * deltaTime;
-                    }
+                }
 
-                    Vector3 fullDisplacement = horizontalStep + (Vector3.up * (_verticalVelocity * deltaTime));
-                    _characterController.Move(fullDisplacement);
-                }
-                else
-                {
-                    transform.position += horizontalStep;
-                }
+                transform.position = nextPos;
             }
         }
 
@@ -488,6 +586,33 @@ namespace GoldAndGore.Enemies
                 if (toTarget.magnitude <= _definition.AttackRange)
                 {
                     _hasDealtDamageThisSwing = true;
+
+                    // Check if the player target is actively parrying this blow
+                    if (_targetWeaponController == null && _targetTransform != null)
+                    {
+                        _targetWeaponController = _targetTransform.GetComponentInParent<MeleeWeaponController>();
+                    }
+
+                    if (_targetWeaponController != null && _targetWeaponController.TryParryIncomingAttack(this))
+                    {
+                        // Parried! Deal 0 damage, stun this enemy, and knock back slightly
+                        ApplyStun(_targetWeaponController.ParryStunDurationSeconds);
+                        if (toTarget.sqrMagnitude > 0.001f)
+                        {
+                            Vector3 pushBack = (-toTarget.normalized) * 0.65f;
+                            if (CanUseNavAgent())
+                            {
+                                _navAgent.Move(pushBack);
+                            }
+                            else
+                            {
+                                transform.position += pushBack;
+                            }
+                        }
+
+                        return;
+                    }
+
                     DamageResult hitResult = _damageCalculator.ResolveAttack(
                         attackerStats: _stats,
                         target: _targetDamageable,
@@ -555,9 +680,25 @@ namespace GoldAndGore.Enemies
 
             if (_goldWallet != null && _scaledGoldReward > 0)
             {
-                _goldWallet.TryAddGold(_scaledGoldReward, this);
+                float goldMultiplier = 1f;
+                if (_targetDamageable is HealthComponent targetHealth && targetHealth.StatProvider != null)
+                {
+                    goldMultiplier = Mathf.Max(0.1f, targetHealth.StatProvider.GetValue(StatType.GoldMultiplier));
+                }
+                else if (killer is Component killerComp && killerComp != null)
+                {
+                    HealthComponent killerHealth = killerComp.GetComponentInParent<HealthComponent>();
+                    if (killerHealth != null && killerHealth.StatProvider != null)
+                    {
+                        goldMultiplier = Mathf.Max(0.1f, killerHealth.StatProvider.GetValue(StatType.GoldMultiplier));
+                    }
+                }
+
+                int finalGoldReward = Mathf.Max(1, Mathf.RoundToInt(_scaledGoldReward * goldMultiplier));
+                _goldWallet.TryAddGold(finalGoldReward, this);
             }
 
+            GameAudioPresenter.Instance?.PlayEnemyKill();
             ConfirmedDeath?.Invoke(this);
         }
 

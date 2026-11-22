@@ -34,6 +34,17 @@ namespace GoldAndGore.Gambling
         public readonly float StatValueAfter;
         public readonly Guid AppliedModifierId;
 
+        /// <summary>
+        /// True when the roulette colour missed (<see cref="IsWin"/> is false), but the player avoided
+        /// the 10% stat-loss roll and gained +25% of the rolled stat instead.
+        /// </summary>
+        public bool IsConsolationGain => IsSuccess && !IsWin && FinalStatDelta >= 0f;
+
+        /// <summary>
+        /// True when the roulette colour missed (<see cref="IsWin"/> is false) and the 10% stat-loss roll triggered.
+        /// </summary>
+        public bool IsStatPenalty => IsSuccess && !IsWin && FinalStatDelta < 0f;
+
         public GambleResult(
             bool isSuccess,
             GambleFailureReason failureReason,
@@ -63,10 +74,12 @@ namespace GoldAndGore.Gambling
             ModifierOperation = modifierOperation;
             BaseRolledStatAmount = baseRolledStatAmount;
             FinalStatDelta = finalStatDelta;
-            StatValueBefore = statValueBefore;
-            StatValueAfter = statValueAfter;
+            StatValueBefore = beforeValueSanitized(statValueBefore);
+            StatValueAfter = beforeValueSanitized(statValueAfter);
             AppliedModifierId = appliedModifierId;
         }
+
+        private static float beforeValueSanitized(float v) => (float.IsNaN(v) || float.IsInfinity(v)) ? 0f : v;
 
         public static GambleResult Failed(GambleFailureReason reason, RouletteColour chosenColour)
         {

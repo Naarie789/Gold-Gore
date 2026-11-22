@@ -91,51 +91,75 @@ namespace GoldAndGore.Tests.EditMode.Gambling
         }
 
         [Test]
-        public void RouletteGamblingService_WinMultipliesPositiveStatRoll_LossDividesNegativeStatRoll()
+        public void RouletteGamblingService_WinAdds100PercentOr500PercentOnGreen_LossHas90PercentConsolation25PercentAnd10PercentPenalty()
         {
             GamblingConfig config = GamblingConfig.CreateRuntimeDefault(requireIntermissionState: false);
             try
             {
-                var wallet = new GoldWallet(startingGold: 1000);
+                var wallet = new GoldWallet(startingGold: 2000);
                 var stats = new RuntimeStatBlock();
                 var rng = new QueuedRandomSource();
 
                 var service = new RouletteGamblingService(config, wallet, stats, rng);
 
-                // 1) Bet Red (x2), roll pocket 5 (Red -> WIN!), choose stat index 2 (Damage), roll midpoint (t=0.5 -> 3.5 base roll)
-                // Expected delta = +3.5 * 2 = +7.0 Damage (15 -> 22)
-                rng.EnqueueInt(5);     // Pocket 5 = Red
-                rng.EnqueueInt(2);     // Stat index 2 = Damage
-                rng.EnqueueFloat(0.5f); // Midpoint of Damage range [2, 5] = 3.5
+                // 1) Bet Red (+100%), roll pocket 5 (Red -> WIN!), choose stat index 2 (Damage, range [1.0, 2.4]), roll t=0.5 -> 1.7 base roll
+                // Expected delta = +1.7 * 1.0 = +1.7 Damage (15 -> 16.7)
+                rng.EnqueueInt(5);      // Pocket 5 = Red (WIN)
+                rng.EnqueueInt(2);      // Stat index 2 = Damage
+                rng.EnqueueFloat(0.5f); // Midpoint of Damage range [1.0, 2.4] = 1.7
 
                 int firstCost = service.NextGambleCost;
-                GambleResult winResult = service.TryGamble(RouletteColour.Red);
+                GambleResult redWin = service.TryGamble(RouletteColour.Red);
 
-                Assert.IsTrue(winResult.IsSuccess);
-                Assert.IsTrue(winResult.IsWin);
-                Assert.AreEqual(firstCost, winResult.GoldSpent);
-                Assert.AreEqual(1000 - firstCost, wallet.CurrentGold);
-                Assert.AreEqual(StatType.Damage, winResult.AffectedStat);
-                Assert.AreEqual(3.5f, winResult.BaseRolledStatAmount, 0.001f);
-                Assert.AreEqual(7.0f, winResult.FinalStatDelta, 0.001f);
-                Assert.AreEqual(22.0f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.IsTrue(redWin.IsSuccess);
+                Assert.IsTrue(redWin.IsWin);
+                Assert.AreEqual(firstCost, redWin.GoldSpent);
+                Assert.AreEqual(StatType.Damage, redWin.AffectedStat);
+                Assert.AreEqual(1.7f, redWin.BaseRolledStatAmount, 0.001f);
+                Assert.AreEqual(1.7f, redWin.FinalStatDelta, 0.001f);
+                Assert.AreEqual(16.7f, stats.GetValue(StatType.Damage), 0.001f);
 
-                // 2) Bet Green (x37), roll pocket 20 (Black -> LOSS!), choose stat index 2 (Damage), roll t=1.0 (5.0 base roll)
-                // Expected delta = -5.0 / 37 = -0.135135f Damage
-                rng.EnqueueInt(20);    // Pocket 20 = Black
-                rng.EnqueueInt(2);     // Stat index 2 = Damage
-                rng.EnqueueFloat(1.0f); // Max of Damage range [2, 5] = 5.0
+                // 2) Bet Green (+500%), roll pocket 36 (Green -> JACKPOT WIN!), choose stat index 2 (Damage), roll t=0.5 -> 1.7 base roll
+                // Expected delta = +1.7 * 5.0 = +8.5 Damage (16.7 -> 25.2)
+                rng.EnqueueInt(36);     // Pocket 36 = Green (WIN)
+                rng.EnqueueInt(2);      // Stat index 2 = Damage
+                rng.EnqueueFloat(0.5f); // Base roll = 1.7
 
-                int secondCost = service.NextGambleCost;
-                Assert.Greater(secondCost, firstCost);
+                GambleResult greenWin = service.TryGamble(RouletteColour.Green);
+                Assert.IsTrue(greenWin.IsSuccess);
+                Assert.IsTrue(greenWin.IsWin);
+                Assert.AreEqual(8.5f, greenWin.FinalStatDelta, 0.001f);
+                Assert.AreEqual(25.2f, stats.GetValue(StatType.Damage), 0.001f);
 
-                GambleResult lossResult = service.TryGamble(RouletteColour.Green);
+                // 3) Bet Red, roll pocket 20 (Black -> LOSS!), roll 0.50 on loss check (>= 0.10 -> 90% CONSOLATION +25% stat gain!)
+                // Choose stat index 2 (Damage), roll t=1.0 -> 2.4 base roll * 0.25 = +0.60 Damage (25.2 -> 25.8)
+                rng.EnqueueInt(20);     // Pocket 20 = Black (LOSS)
+                rng.EnqueueFloat(0.50f); // Penalty roll 0.50 >= 0.10 -> Consolation +25%!
+                rng.EnqueueInt(2);      // Stat index 2 = Damage
+                rng.EnqueueFloat(1.0f); // Max of Damage range [1.0, 2.4] = 2.4
 
-                Assert.IsTrue(lossResult.IsSuccess);
-                Assert.IsFalse(lossResult.IsWin);
-                Assert.AreEqual(37f, lossResult.ColourMultiplier, 0.001f);
-                Assert.AreEqual(-5.0f / 37f, lossResult.FinalStatDelta, 0.0001f);
-                Assert.AreEqual(22.0f - (5.0f / 37f), stats.GetValue(StatType.Damage), 0.001f);
+                GambleResult consolationLoss = service.TryGamble(RouletteColour.Red);
+                Assert.IsTrue(consolationLoss.IsSuccess);
+                Assert.IsFalse(consolationLoss.IsWin);
+                Assert.IsTrue(consolationLoss.IsConsolationGain);
+                Assert.IsFalse(consolationLoss.IsStatPenalty);
+                Assert.AreEqual(0.60f, consolationLoss.FinalStatDelta, 0.001f);
+                Assert.AreEqual(25.8f, stats.GetValue(StatType.Damage), 0.001f);
+
+                // 4) Bet Red, roll pocket 20 (Black -> LOSS!), roll 0.04 on loss check (< 0.10 -> 10% STAT PENALTY!)
+                // Choose stat index 2 (Damage), roll t=0.5 -> 1.7 base roll * -1.0 = -1.7 Damage (25.8 -> 24.1)
+                rng.EnqueueInt(20);     // Pocket 20 = Black (LOSS)
+                rng.EnqueueFloat(0.04f); // Penalty roll 0.04 < 0.10 -> 10% Stat Loss Penalty!
+                rng.EnqueueInt(2);      // Stat index 2 = Damage
+                rng.EnqueueFloat(0.5f); // Base roll = 1.7
+
+                GambleResult penaltyLoss = service.TryGamble(RouletteColour.Red);
+                Assert.IsTrue(penaltyLoss.IsSuccess);
+                Assert.IsFalse(penaltyLoss.IsWin);
+                Assert.IsFalse(penaltyLoss.IsConsolationGain);
+                Assert.IsTrue(penaltyLoss.IsStatPenalty);
+                Assert.AreEqual(-1.7f, penaltyLoss.FinalStatDelta, 0.001f);
+                Assert.AreEqual(24.1f, stats.GetValue(StatType.Damage), 0.001f);
             }
             finally
             {
@@ -149,7 +173,7 @@ namespace GoldAndGore.Tests.EditMode.Gambling
             GamblingConfig config = GamblingConfig.CreateRuntimeDefault(requireIntermissionState: false);
             try
             {
-                var wallet = new GoldWallet(startingGold: 10); // Default start cost = 25
+                var wallet = new GoldWallet(startingGold: 5); // Default start cost = 10
                 var stats = new RuntimeStatBlock();
                 var service = new RouletteGamblingService(config, wallet, stats, new SystemRandomSource(42));
 
@@ -160,7 +184,7 @@ namespace GoldAndGore.Tests.EditMode.Gambling
                 Assert.AreEqual(GambleFailureReason.InsufficientGold, failed.FailureReason);
                 Assert.AreEqual(0, service.CompletedGamblesCount);
                 Assert.AreEqual(initialCost, service.NextGambleCost);
-                Assert.AreEqual(10, wallet.CurrentGold);
+                Assert.AreEqual(5, wallet.CurrentGold);
             }
             finally
             {

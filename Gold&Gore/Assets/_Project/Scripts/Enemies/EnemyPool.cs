@@ -17,6 +17,7 @@ namespace GoldAndGore.Enemies
         private readonly Transform _poolContainer;
         private readonly Dictionary<string, Stack<EnemyActor>> _inactiveByArchetype = new Dictionary<string, Stack<EnemyActor>>();
         private readonly HashSet<EnemyActor> _allPooledInstances = new HashSet<EnemyActor>();
+        private readonly Dictionary<Texture2D, Material> _texturedMaterialsCache = new Dictionary<Texture2D, Material>();
 
         public int TotalInactiveCount
         {
@@ -146,6 +147,22 @@ namespace GoldAndGore.Enemies
                 visual.transform.localRotation = Quaternion.identity;
                 visual.transform.localScale = Vector3.one;
                 visualTransform = visual.transform;
+
+                if (definition.VisualTexture != null)
+                {
+                    Material texturedMat = GetOrCreateTexturedMaterial(definition.VisualTexture);
+                    if (texturedMat != null)
+                    {
+                        Renderer[] renderers = visual.GetComponentsInChildren<Renderer>(includeInactive: true);
+                        for (int i = 0; i < renderers.Length; i++)
+                        {
+                            if (renderers[i] != null)
+                            {
+                                renderers[i].sharedMaterial = texturedMat;
+                            }
+                        }
+                    }
+                }
             }
 
             if (rootGo.GetComponent<Collider>() == null)
@@ -192,6 +209,44 @@ namespace GoldAndGore.Enemies
                 proceduralVisualTarget: visualTransform);
 
             return actor;
+        }
+
+        private Material GetOrCreateTexturedMaterial(Texture2D texture)
+        {
+            if (texture == null)
+            {
+                return null;
+            }
+
+            if (_texturedMaterialsCache.TryGetValue(texture, out Material cached) && cached != null)
+            {
+                return cached;
+            }
+
+            Shader litShader = Shader.Find("Universal Render Pipeline/Lit")
+                               ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                               ?? Shader.Find("Standard");
+
+            if (litShader == null)
+            {
+                return null;
+            }
+
+            var mat = new Material(litShader)
+            {
+                name = $"EnemyPalette_{texture.name}",
+                mainTexture = texture,
+                color = Color.white
+            };
+
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", texture);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", texture);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.12f);
+
+            _texturedMaterialsCache[texture] = mat;
+            return mat;
         }
 
         private static string GetKey(EnemyDefinition definition)

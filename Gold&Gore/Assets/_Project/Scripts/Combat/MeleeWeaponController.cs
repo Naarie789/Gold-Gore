@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using GoldAndGore.Core;
+using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using UnityEngine;
 
@@ -11,12 +12,14 @@ namespace GoldAndGore.Combat
         Idle = 0,
         Windup = 1,
         Active = 2,
-        Recovery = 3
+        Recovery = 3,
+        ParryActive = 4,
+        ParryRecovery = 5
     }
 
     /// <summary>
     /// Controls melee weapon attack cadence, active hit windows, non-allocating hitbox queries,
-    /// per-swing target deduplication, and damage resolution through <see cref="DamageCalculator"/>.
+    /// per-swing target deduplication, timed defensive Parry windows, and damage resolution through <see cref="DamageCalculator"/>.
     /// </summary>
     public sealed class MeleeWeaponController : MonoBehaviour
     {
@@ -41,6 +44,23 @@ namespace GoldAndGore.Combat
         [SerializeField]
         private RunStateController _runStateController;
 
+        [Header("Parry Tuning")]
+        [SerializeField]
+        [Min(0.05f)]
+        private float _parryActiveDuration = 0.28f;
+
+        [SerializeField]
+        [Min(0.05f)]
+        private float _parryRecoveryDuration = 0.20f;
+
+        [SerializeField]
+        [Min(0.1f)]
+        private float _parryCooldownDuration = 0.85f;
+
+        [SerializeField]
+        [Min(0.2f)]
+        private float _parryStunDurationSeconds = 1.6f;
+
         private readonly Collider[] _overlapBuffer = new Collider[MaxOverlapColliders];
         private readonly Dictionary<IDamageable, int> _hitsThisSwing = new Dictionary<IDamageable, int>();
 
@@ -54,16 +74,27 @@ namespace GoldAndGore.Combat
         private float _currentWindupDuration;
         private float _currentActiveDuration;
         private float _currentRecoveryDuration;
+        private float _parryCooldownTimer;
         private bool _isInitialized;
 
         public WeaponDefinition EquippedWeapon => _equippedWeapon;
         public MeleeAttackPhase CurrentPhase => _currentPhase;
-        public bool IsAttacking => _currentPhase != MeleeAttackPhase.Idle;
+        public bool IsAttacking =>
+            _currentPhase == MeleeAttackPhase.Windup ||
+            _currentPhase == MeleeAttackPhase.Active ||
+            _currentPhase == MeleeAttackPhase.Recovery;
+
         public bool IsHitWindowActive => _currentPhase == MeleeAttackPhase.Active;
+        public bool IsParrying =>
+            _currentPhase == MeleeAttackPhase.ParryActive ||
+            _currentPhase == MeleeAttackPhase.ParryRecovery;
+
+        public bool IsParryWindowActive => _currentPhase == MeleeAttackPhase.ParryActive;
+        public float ParryCooldownRemaining => _parryCooldownTimer;
+        public float ParryStunDurationSeconds => Mathf.Max(0.2f, _parryStunDurationSeconds);
 
         /// <summary>
         /// Normalized [0..1] progress through the current <see cref="MeleeAttackPhase"/>.
-        /// Used by <see cref="Player.FirstPersonWeaponView"/> to animate a continuous sweep across the player's reach.
         /// </summary>
         public float CurrentPhaseNormalizedProgress
         {
@@ -77,6 +108,10 @@ namespace GoldAndGore.Combat
                         return _currentActiveDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _currentActiveDuration) : 1f;
                     case MeleeAttackPhase.Recovery:
                         return _currentRecoveryDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _currentRecoveryDuration) : 1f;
+                    case MeleeAttackPhase.ParryActive:
+                        return _parryActiveDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _parryActiveDuration) : 1f;
+                    case MeleeAttackPhase.ParryRecovery:
+                        return _parryRecoveryDuration > 0.0001f ? Mathf.Clamp01(_phaseTimer / _parryRecoveryDuration) : 1f;
                     default:
                         return 0f;
                 }
@@ -89,6 +124,9 @@ namespace GoldAndGore.Combat
         public event Action<IDamageable, DamageResult> TargetHit;
         public event Action AttackCompleted;
         public event Action AttackCancelled;
+        public event Action ParryStarted;
+        public event Action<object> ParrySucceeded;
+        public event Action ParryCompleted;
 
         private void Awake()
         {
@@ -156,6 +194,7 @@ namespace GoldAndGore.Combat
                 _runStateProvider.StateChanged += OnRunStateChanged;
             }
 
+            _parryCooldownTimer = 0f;
             CancelAttackInternal(notify: false);
             _isInitialized = true;
         }
@@ -167,7 +206,7 @@ namespace GoldAndGore.Combat
                 return;
             }
 
-            if (IsAttacking)
+            if (_currentPhase != MeleeAttackPhase.Idle)
             {
                 CancelAttack();
             }
@@ -234,16 +273,109 @@ namespace GoldAndGore.Combat
                 _animator.SetTrigger(_equippedWeapon.AttackTriggerParameter);
             }
 
+            GameAudioPresenter.Instance?.PlaySwordSwing();
             AttackStarted?.Invoke(_equippedWeapon);
             return true;
         }
 
+        public bool CanStartParry()
+        {
+            if (!_isInitialized)
+            {
+                return false;
+            }
+
+            if (_parryCooldownTimer > 0f)
+            {
+                return false;
+            }
+
+            // Allow parrying from Idle or canceling an attack Windup into a defensive parry
+            if (_currentPhase != MeleeAttackPhase.Idle && _currentPhase != MeleeAttackPhase.Windup)
+            {
+                return false;
+            }
+
+            if (_attackerDamageable != null && !_attackerDamageable.IsAlive)
+            {
+                return false;
+            }
+
+            if (_runStateProvider != null && !_runStateProvider.IsGameplayActive)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         /// <summary>
-        /// Advances the attack state machine and executes physics hit detection while in <see cref="MeleeAttackPhase.Active"/>.
+        /// Enters the active defensive Parry stance (<see cref="MeleeAttackPhase.ParryActive"/>).
+        /// Any enemy attack striking during this window is negated and stuns the attacker.
+        /// </summary>
+        public bool TryStartParry()
+        {
+            if (!_isInitialized)
+            {
+                Awake();
+            }
+
+            if (!CanStartParry())
+            {
+                return false;
+            }
+
+            _hitsThisSwing.Clear();
+            _currentPhase = MeleeAttackPhase.ParryActive;
+            _phaseTimer = 0f;
+            _parryCooldownTimer = Mathf.Max(0.1f, _parryCooldownDuration);
+
+            ParryStarted?.Invoke();
+            return true;
+        }
+
+        /// <summary>
+        /// Evaluates an incoming enemy attack against the active parry window.
+        /// If <see cref="IsParryWindowActive"/> is true, negates the attack, spawns parry sparks,
+        /// resets the weapon to <see cref="MeleeAttackPhase.Idle"/> for an instant riposte, and returns true.
+        /// </summary>
+        public bool TryParryIncomingAttack(object attackerSource)
+        {
+            if (!IsParryWindowActive)
+            {
+                return false;
+            }
+
+            Transform origin = _attackOrigin != null ? _attackOrigin : transform;
+            CombatVfxSpawner.SpawnParrySparksVfx(
+                origin.position + (origin.forward * 0.85f),
+                origin.forward);
+
+            if (attackerSource is Component attackerComp && attackerComp != null)
+            {
+                FloatingDamageNumberSpawner.SpawnStatusText(
+                    attackerComp.transform.position + (Vector3.up * 1.85f),
+                    "PARRIED!",
+                    new Color(1f, 0.86f, 0.22f, 1f));
+            }
+
+            GameAudioPresenter.Instance?.PlayParryClash();
+
+            // Reward a successful parry by refunding cooldown and opening instant counter-attack readiness
+            _parryCooldownTimer = 0.15f;
+            _currentPhase = MeleeAttackPhase.Idle;
+            _phaseTimer = 0f;
+
+            ParrySucceeded?.Invoke(attackerSource);
+            return true;
+        }
+
+        /// <summary>
+        /// Advances the attack &amp; parry state machine and executes physics hit detection while in <see cref="MeleeAttackPhase.Active"/>.
         /// </summary>
         public void Tick(float deltaTime, bool performPhysicsQuery = true)
         {
-            if (!_isInitialized || _currentPhase == MeleeAttackPhase.Idle || deltaTime <= 0f)
+            if (!_isInitialized || deltaTime <= 0f)
             {
                 return;
             }
@@ -255,7 +387,38 @@ namespace GoldAndGore.Combat
                 return;
             }
 
+            if (_parryCooldownTimer > 0f)
+            {
+                _parryCooldownTimer = Mathf.Max(0f, _parryCooldownTimer - deltaTime);
+            }
+
+            if (_currentPhase == MeleeAttackPhase.Idle)
+            {
+                return;
+            }
+
             _phaseTimer += deltaTime;
+
+            if (_currentPhase == MeleeAttackPhase.ParryActive)
+            {
+                if (_phaseTimer >= _parryActiveDuration)
+                {
+                    _phaseTimer -= _parryActiveDuration;
+                    _currentPhase = MeleeAttackPhase.ParryRecovery;
+                }
+                return;
+            }
+
+            if (_currentPhase == MeleeAttackPhase.ParryRecovery)
+            {
+                if (_phaseTimer >= _parryRecoveryDuration)
+                {
+                    _currentPhase = MeleeAttackPhase.Idle;
+                    _phaseTimer = 0f;
+                    ParryCompleted?.Invoke();
+                }
+                return;
+            }
 
             if (_currentPhase == MeleeAttackPhase.Windup && _phaseTimer >= _currentWindupDuration)
             {
@@ -340,8 +503,6 @@ namespace GoldAndGore.Combat
 
         /// <summary>
         /// Evaluates a candidate <see cref="IDamageable"/> target during the active hit window.
-        /// Enforces team filtering, alive checks, and per-swing deduplication so multi-collider targets
-        /// or targets overlapping across multiple active frames are only damaged up to <see cref="WeaponDefinition.MaxHitsPerTargetPerSwing"/> times.
         /// </summary>
         public bool TryHitTarget(IDamageable target)
         {
@@ -377,6 +538,18 @@ namespace GoldAndGore.Combat
                 weaponModifier: _equippedWeapon.ToAttackModifier(),
                 attackerSource: this);
 
+            if (target is Component targetComponent && targetComponent != null)
+            {
+                Transform origin = _attackOrigin != null ? _attackOrigin : transform;
+                Vector3 hitPos = targetComponent.transform.position + (Vector3.up * 1.05f);
+                CombatVfxSpawner.SpawnBloodHitVfx(hitPos, origin.forward);
+                FloatingDamageNumberSpawner.SpawnDamageNumber(
+                    hitPos + (Vector3.up * 0.45f),
+                    result.ActualDamageDealt,
+                    result.IsCritical);
+            }
+
+            GameAudioPresenter.Instance?.PlayMeleeHit(result.IsCritical);
             TargetHit?.Invoke(target, result);
             return true;
         }

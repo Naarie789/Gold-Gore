@@ -1,5 +1,11 @@
+using System.Collections.Generic;
 using System.Text;
+using GoldAndGore.Combat;
+using GoldAndGore.Core;
 using GoldAndGore.Economy;
+using GoldAndGore.Enemies;
+using GoldAndGore.Gambling;
+using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using GoldAndGore.Waves;
 using UnityEngine;
@@ -8,17 +14,37 @@ using UnityEngine.UI;
 namespace GoldAndGore.UI
 {
     /// <summary>
-    /// Read-only HUD view displaying live player health, gold balance, wave counter,
-    /// remaining enemies, and all 10 player stats. Owns zero authoritative gameplay rules.
+    /// Read-only HUD view displaying live player health (with dynamic bar width &amp; fill),
+    /// a subtle red screen filter on damage and when under 20% health, gold balance, wave counter,
+    /// remaining enemies, a top-center Boss Health Bar when a Boss is active, a center-screen
+    /// Wave &amp; Event Announcement Banner, and an Intermission-only large 10-stat sheet with
+    /// animated green "+num" / red "-num" stat-change highlights.
     /// </summary>
     public sealed class ArenaHudView : MonoBehaviour
     {
-        [Header("HUD Text Elements")]
+        public const float LowHealthThresholdRatio = 0.20f;
+        private const float MaxDamageFlashAlpha = 0.26f;
+        private const float DamageFlashDecayPerSecond = 0.60f;
+        private const float LowHealthMinPulseAlpha = 0.12f;
+        private const float LowHealthMaxPulseAlpha = 0.22f;
+        private const float StatHighlightDurationSeconds = 4.5f;
+        private const float StatPopDurationSeconds = 0.35f;
+        private const float HitMarkerDurationSeconds = 0.16f;
+
+        private static Sprite _sharedWhiteSprite;
+
+        [Header("HUD Text & Bar Elements")]
         [SerializeField]
         private Text _healthText;
 
         [SerializeField]
         private Image _healthFillImage;
+
+        [SerializeField]
+        private Image _damageFilterImage;
+
+        [SerializeField]
+        private Image _crosshairImage;
 
         [SerializeField]
         private Text _goldText;
@@ -29,25 +55,99 @@ namespace GoldAndGore.UI
         [SerializeField]
         private Text _enemiesRemainingText;
 
+        [Header("Boss Health Bar (Top Center)")]
+        [SerializeField]
+        private GameObject _bossHealthPanelRoot;
+
+        [SerializeField]
+        private Text _bossNameText;
+
+        [SerializeField]
+        private Image _bossHealthFillImage;
+
+        [SerializeField]
+        private Text _bossHealthValueText;
+
+        [Header("Wave & Boss Event Announcement Banner")]
+        [SerializeField]
+        private GameObject _announcementPanelRoot;
+
+        [SerializeField]
+        private Text _announcementTitleText;
+
+        [SerializeField]
+        private Text _announcementSubtitleText;
+
+        [Header("Intermission-Only Large Stats Sheet")]
+        [SerializeField]
+        private GameObject _statsPanelRoot;
+
         [SerializeField]
         private Text _statsSheetText;
 
-        private readonly StringBuilder _statsBuilder = new StringBuilder(512);
+        private readonly StringBuilder _statsBuilder = new StringBuilder(640);
+        private readonly List<EnemyActor> _activeBosses = new List<EnemyActor>(4);
 
         private HealthComponent _playerHealth;
         private IStatProvider _playerStats;
         private IGoldWallet _goldWallet;
         private WaveManager _waveManager;
+        private IRunStateProvider _runStateProvider;
+        private RouletteGamblingController _gamblingController;
+        private MeleeWeaponController _playerWeaponController;
+
+        private float _currentDamageFlashAlpha;
+        private float _lowHealthPulsePhase;
+        private float _currentDamageFilterAlpha;
+        private float _hitMarkerTimer;
+        private bool _hitMarkerIsCritical;
+
+        private bool _hasActiveStatHighlight;
+        private StatType _highlightedStat;
+        private float _highlightedStatDelta;
+        private float _statHighlightTimer;
+        private float _statPopTimer;
+
+        private float _announcementTimer;
+        private float _announcementTotalDuration;
 
         public string CurrentHealthDisplay => _healthText != null ? _healthText.text : string.Empty;
         public string CurrentGoldDisplay => _goldText != null ? _goldText.text : string.Empty;
         public string CurrentWaveDisplay => _waveText != null ? _waveText.text : string.Empty;
         public string CurrentEnemiesDisplay => _enemiesRemainingText != null ? _enemiesRemainingText.text : string.Empty;
         public string CurrentStatsDisplay => _statsSheetText != null ? _statsSheetText.text : string.Empty;
+        public float CurrentHealthFillRatio => _healthFillImage != null ? _healthFillImage.fillAmount : 0f;
+        public float CurrentDamageFilterAlpha => _currentDamageFilterAlpha;
+        public float CurrentHitMarkerTimer => _hitMarkerTimer;
+        public bool LastHitMarkerWasCritical => _hitMarkerIsCritical;
+        public bool IsStatsSheetVisible => _statsPanelRoot != null ? _statsPanelRoot.activeSelf : (_statsSheetText != null && _statsSheetText.gameObject.activeSelf);
+        public bool IsBossHealthBarVisible => _bossHealthPanelRoot != null && _bossHealthPanelRoot.activeSelf;
+        public float CurrentBossHealthFillRatio => _bossHealthFillImage != null ? _bossHealthFillImage.fillAmount : 0f;
+        public string CurrentBossNameDisplay => _bossNameText != null ? _bossNameText.text : string.Empty;
+        public bool IsAnnouncementVisible => _announcementPanelRoot != null && _announcementPanelRoot.activeSelf;
+        public string CurrentAnnouncementTitle => _announcementTitleText != null ? _announcementTitleText.text : string.Empty;
+
+        public bool IsUnderLowHealthThreshold
+        {
+            get
+            {
+                if (_playerHealth == null || !_playerHealth.IsAlive || _playerHealth.MaxHealth <= 0f)
+                {
+                    return false;
+                }
+
+                return (_playerHealth.CurrentHealth / _playerHealth.MaxHealth) <= LowHealthThresholdRatio + 0.0001f;
+            }
+        }
 
         private void OnDestroy()
         {
             UnsubscribeAll();
+        }
+
+        private void Update()
+        {
+            TickHudAnimations(Time.unscaledDeltaTime);
         }
 
         public void Bind(
@@ -60,7 +160,20 @@ namespace GoldAndGore.UI
             Text goldText = null,
             Text waveText = null,
             Text enemiesRemainingText = null,
-            Text statsSheetText = null)
+            Text statsSheetText = null,
+            GameObject statsPanelRoot = null,
+            Image damageFilterImage = null,
+            IRunStateProvider runStateProvider = null,
+            RouletteGamblingController gamblingController = null,
+            GameObject bossHealthPanelRoot = null,
+            Text bossNameText = null,
+            Image bossHealthFillImage = null,
+            Text bossHealthValueText = null,
+            GameObject announcementPanelRoot = null,
+            Text announcementTitleText = null,
+            Text announcementSubtitleText = null,
+            MeleeWeaponController playerWeaponController = null,
+            Image crosshairImage = null)
         {
             UnsubscribeAll();
 
@@ -70,15 +183,42 @@ namespace GoldAndGore.UI
             if (waveText != null) _waveText = waveText;
             if (enemiesRemainingText != null) _enemiesRemainingText = enemiesRemainingText;
             if (statsSheetText != null) _statsSheetText = statsSheetText;
+            if (statsPanelRoot != null) _statsPanelRoot = statsPanelRoot;
+            if (damageFilterImage != null) _damageFilterImage = damageFilterImage;
+            if (crosshairImage != null) _crosshairImage = crosshairImage;
+            if (bossHealthPanelRoot != null) _bossHealthPanelRoot = bossHealthPanelRoot;
+            if (bossNameText != null) _bossNameText = bossNameText;
+            if (bossHealthFillImage != null) _bossHealthFillImage = bossHealthFillImage;
+            if (bossHealthValueText != null) _bossHealthValueText = bossHealthValueText;
+            if (announcementPanelRoot != null) _announcementPanelRoot = announcementPanelRoot;
+            if (announcementTitleText != null) _announcementTitleText = announcementTitleText;
+            if (announcementSubtitleText != null) _announcementSubtitleText = announcementSubtitleText;
+
+            if (_statsPanelRoot == null && _statsSheetText != null && _statsSheetText.transform.parent != null)
+            {
+                _statsPanelRoot = _statsSheetText.transform.parent.gameObject;
+            }
+
+            ConfigureFilledBarImage(_healthFillImage);
+            ConfigureFilledBarImage(_bossHealthFillImage);
 
             _playerHealth = playerHealth;
             _playerStats = playerStats;
             _goldWallet = goldWallet;
             _waveManager = waveManager;
+            _runStateProvider = runStateProvider;
+            _gamblingController = gamblingController;
+            _playerWeaponController = playerWeaponController;
+
+            if (_playerWeaponController != null)
+            {
+                _playerWeaponController.TargetHit += OnPlayerTargetHit;
+            }
 
             if (_playerHealth != null)
             {
                 _playerHealth.HealthChanged += OnHealthChanged;
+                _playerHealth.Damaged += OnPlayerDamaged;
             }
 
             if (_playerStats != null)
@@ -99,7 +239,20 @@ namespace GoldAndGore.UI
                 _waveManager.EnemyKilledInWave += OnEnemyKilled;
             }
 
+            if (_runStateProvider != null)
+            {
+                _runStateProvider.StateChanged += OnRunStateChanged;
+            }
+
+            if (_gamblingController != null)
+            {
+                _gamblingController.GamblePresentationCompleted += OnGamblePresentationCompleted;
+            }
+
+            UpdateStatsPanelVisibility(_runStateProvider != null ? _runStateProvider.CurrentState : RunState.Playing);
+            RefreshBossHealthBar();
             RefreshAll();
+            TickHudAnimations(0f);
         }
 
         public void RefreshAll()
@@ -115,20 +268,254 @@ namespace GoldAndGore.UI
             }
 
             RefreshWaveInfo();
+            RefreshBossHealthBar();
             RefreshStatsSheet();
+        }
+
+        /// <summary>
+        /// Displays an animated center-screen announcement banner for wave starts, Boss waves, or custom arena events.
+        /// </summary>
+        public void ShowAnnouncement(string title, string subtitle, Color titleColor, float durationSeconds = 2.6f)
+        {
+            _announcementTotalDuration = Mathf.Max(0.25f, durationSeconds);
+            _announcementTimer = _announcementTotalDuration;
+
+            if (_announcementTitleText != null)
+            {
+                _announcementTitleText.text = title ?? string.Empty;
+                _announcementTitleText.color = titleColor;
+            }
+
+            if (_announcementSubtitleText != null)
+            {
+                _announcementSubtitleText.text = subtitle ?? string.Empty;
+            }
+
+            if (_announcementPanelRoot != null)
+            {
+                _announcementPanelRoot.SetActive(true);
+                _announcementPanelRoot.transform.localScale = Vector3.one;
+            }
+        }
+
+        /// <summary>
+        /// Triggers the crosshair hit-marker flash: Pure White for normal melee hits, Bright Yellow (larger) for Critical Hits.
+        /// </summary>
+        public void TriggerHitMarker(bool isCritical)
+        {
+            _hitMarkerTimer = HitMarkerDurationSeconds;
+            _hitMarkerIsCritical = isCritical;
+            TickHudAnimations(0f);
+        }
+
+        /// <summary>
+        /// Triggers the animated green "+num" or red "-num" highlight on <paramref name="stat"/> in the Intermission stats sheet.
+        /// </summary>
+        public void NotifyStatGambleChange(StatType stat, float delta)
+        {
+            _hasActiveStatHighlight = true;
+            _highlightedStat = stat;
+            _highlightedStatDelta = delta;
+            _statHighlightTimer = StatHighlightDurationSeconds;
+            _statPopTimer = StatPopDurationSeconds;
+            RefreshStatsSheet();
+        }
+
+        /// <summary>
+        /// Advances the damage flash decay, under-20% low-health pulse, announcement banner timer, and stat gamble pop animation.
+        /// </summary>
+        public void TickHudAnimations(float deltaTime)
+        {
+            if (deltaTime > 0f)
+            {
+                _currentDamageFlashAlpha = Mathf.Max(0f, _currentDamageFlashAlpha - (DamageFlashDecayPerSecond * deltaTime));
+            }
+
+            float lowHealthAlpha = 0f;
+            if (IsUnderLowHealthThreshold)
+            {
+                if (deltaTime > 0f)
+                {
+                    _lowHealthPulsePhase += deltaTime * 4.5f;
+                }
+
+                float pulse01 = (Mathf.Sin(_lowHealthPulsePhase) + 1f) * 0.5f;
+                lowHealthAlpha = Mathf.Lerp(LowHealthMinPulseAlpha, LowHealthMaxPulseAlpha, pulse01);
+            }
+            else
+            {
+                _lowHealthPulsePhase = 0f;
+            }
+
+            _currentDamageFilterAlpha = Mathf.Clamp(Mathf.Max(_currentDamageFlashAlpha, lowHealthAlpha), 0f, 0.34f);
+
+            if (_damageFilterImage != null)
+            {
+                Color c = _damageFilterImage.color;
+                c.r = 0.76f;
+                c.g = 0.04f;
+                c.b = 0.04f;
+                c.a = _currentDamageFilterAlpha;
+                _damageFilterImage.color = c;
+            }
+
+            if (_hitMarkerTimer > 0f && deltaTime > 0f)
+            {
+                _hitMarkerTimer = Mathf.Max(0f, _hitMarkerTimer - deltaTime);
+            }
+
+            if (_crosshairImage != null)
+            {
+                if (_hitMarkerTimer > 0f)
+                {
+                    _crosshairImage.color = _hitMarkerIsCritical
+                        ? new Color(1f, 0.90f, 0.12f, 1f)
+                        : Color.white;
+                    float scale = _hitMarkerIsCritical ? 1.85f : 1.45f;
+                    _crosshairImage.rectTransform.localScale = new Vector3(scale, scale, 1f);
+                }
+                else
+                {
+                    _crosshairImage.color = new Color(1f, 0.9f, 0.6f, 0.85f);
+                    _crosshairImage.rectTransform.localScale = Vector3.one;
+                }
+            }
+
+            if (_announcementTimer > 0f && deltaTime > 0f)
+            {
+                _announcementTimer = Mathf.Max(0f, _announcementTimer - deltaTime);
+                if (_announcementPanelRoot != null)
+                {
+                    float elapsed = _announcementTotalDuration - _announcementTimer;
+                    if (elapsed < 0.22f)
+                    {
+                        float pop = Mathf.Lerp(1.14f, 1.0f, elapsed / 0.22f);
+                        _announcementPanelRoot.transform.localScale = new Vector3(pop, pop, 1f);
+                    }
+                    else
+                    {
+                        _announcementPanelRoot.transform.localScale = Vector3.one;
+                    }
+
+                    if (_announcementTimer <= 0f)
+                    {
+                        _announcementPanelRoot.SetActive(false);
+                    }
+                }
+            }
+
+            if (_hasActiveStatHighlight && deltaTime > 0f)
+            {
+                _statHighlightTimer -= deltaTime;
+                if (_statPopTimer > 0f)
+                {
+                    _statPopTimer = Mathf.Max(0f, _statPopTimer - deltaTime);
+                    if (_statsPanelRoot != null)
+                    {
+                        float popT = _statPopTimer / StatPopDurationSeconds;
+                        float scale = 1f + (Mathf.Sin(popT * Mathf.PI) * 0.06f);
+                        _statsPanelRoot.transform.localScale = new Vector3(scale, scale, 1f);
+                    }
+                }
+                else if (_statsPanelRoot != null)
+                {
+                    _statsPanelRoot.transform.localScale = Vector3.one;
+                }
+
+                if (_statHighlightTimer <= 0f)
+                {
+                    _hasActiveStatHighlight = false;
+                    if (_statsPanelRoot != null)
+                    {
+                        _statsPanelRoot.transform.localScale = Vector3.one;
+                    }
+
+                    RefreshStatsSheet();
+                }
+            }
+        }
+
+        private static void ConfigureFilledBarImage(Image barImage)
+        {
+            if (barImage == null)
+            {
+                return;
+            }
+
+            if (barImage.sprite == null)
+            {
+                barImage.sprite = GetOrCreateWhiteSprite();
+            }
+
+            barImage.type = Image.Type.Filled;
+            barImage.fillMethod = Image.FillMethod.Horizontal;
+            barImage.fillOrigin = (int)Image.OriginHorizontal.Left;
+        }
+
+        private static void ApplyBarFillAndAnchor(Image barImage, float fillRatio01)
+        {
+            if (barImage == null)
+            {
+                return;
+            }
+
+            float clamped = Mathf.Clamp01(fillRatio01);
+            ConfigureFilledBarImage(barImage);
+            barImage.fillAmount = clamped;
+
+            RectTransform rt = barImage.rectTransform;
+            if (rt != null)
+            {
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = new Vector2(clamped, 1f);
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+            }
+        }
+
+        private static Sprite GetOrCreateWhiteSprite()
+        {
+            if (_sharedWhiteSprite == null)
+            {
+                Texture2D tex = Texture2D.whiteTexture;
+                _sharedWhiteSprite = Sprite.Create(
+                    tex,
+                    new Rect(0f, 0f, tex.width, tex.height),
+                    new Vector2(0.5f, 0.5f));
+            }
+
+            return _sharedWhiteSprite;
         }
 
         private void OnHealthChanged(float current, float max)
         {
             float safeMax = Mathf.Max(1f, max);
-            if (_healthFillImage != null)
-            {
-                _healthFillImage.fillAmount = Mathf.Clamp01(current / safeMax);
-            }
+            float fillRatio = Mathf.Clamp01(current / safeMax);
+            ApplyBarFillAndAnchor(_healthFillImage, fillRatio);
 
             if (_healthText != null)
             {
                 _healthText.text = $"HP: {Mathf.CeilToInt(current)} / {Mathf.CeilToInt(safeMax)}";
+            }
+
+            TickHudAnimations(0f);
+        }
+
+        private void OnPlayerDamaged(float damageAmount, object source)
+        {
+            float maxHp = _playerHealth != null ? Mathf.Max(1f, _playerHealth.MaxHealth) : 100f;
+            float severity = Mathf.Clamp01(damageAmount / (maxHp * 0.35f));
+            float flash = Mathf.Lerp(0.16f, MaxDamageFlashAlpha, severity);
+            _currentDamageFlashAlpha = Mathf.Max(_currentDamageFlashAlpha, flash);
+            GameAudioPresenter.Instance?.PlayPlayerHurt();
+            TickHudAnimations(0f);
+        }
+
+        private void OnPlayerTargetHit(IDamageable target, DamageResult result)
+        {
+            if (result.ActualDamageDealt > 0f)
+            {
+                TriggerHitMarker(result.IsCritical);
             }
         }
 
@@ -142,27 +529,184 @@ namespace GoldAndGore.UI
 
         private void OnWaveStarted(int waveNumber, int totalScheduled)
         {
+            ClearTrackedBosses();
             RefreshWaveInfo();
+            RefreshBossHealthBar();
+
+            bool isBossWave = _waveManager != null && _waveManager.Config != null && _waveManager.Config.IsBossWave(waveNumber);
+            if (isBossWave)
+            {
+                GameAudioPresenter.Instance?.PlayBossWaveHorn();
+                ShowAnnouncement(
+                    $"⚔ BOSS WAVE {waveNumber} ⚔",
+                    "A powerful Boss leads the horde into the arena!",
+                    new Color(1f, 0.28f, 0.22f, 1f),
+                    durationSeconds: 3.4f);
+            }
+            else
+            {
+                ShowAnnouncement(
+                    $"WAVE {waveNumber}",
+                    $"Survive the Assault ({totalScheduled} Enemies)",
+                    new Color(1f, 0.85f, 0.32f, 1f),
+                    durationSeconds: 2.2f);
+            }
         }
 
         private void OnWaveStateChanged(int waveNumber, WaveProgressionState state)
         {
             RefreshWaveInfo();
+            RefreshBossHealthBar();
         }
 
-        private void OnEnemySpawned(Enemies.EnemyActor enemy)
+        private void OnEnemySpawned(EnemyActor enemy)
         {
             RefreshWaveInfo();
+
+            if (enemy != null && enemy.Definition != null && enemy.Definition.Category == EnemyArchetypeCategory.Boss)
+            {
+                if (!_activeBosses.Contains(enemy))
+                {
+                    _activeBosses.Add(enemy);
+                    if (enemy.Health != null)
+                    {
+                        enemy.Health.HealthChanged += OnTrackedBossHealthChanged;
+                    }
+                }
+
+                ShowAnnouncement(
+                    $"⚔ {enemy.Definition.DisplayName.ToUpperInvariant()} HAS ENTERED THE ARENA! ⚔",
+                    $"Boss Wave {Mathf.Max(1, _waveManager != null ? _waveManager.CurrentWaveNumber : 1)} — Slay the Boss!",
+                    new Color(1f, 0.24f, 0.18f, 1f),
+                    durationSeconds: 3.2f);
+            }
+
+            RefreshBossHealthBar();
         }
 
-        private void OnEnemyKilled(Enemies.EnemyActor enemy, int remainingCount)
+        private void OnEnemyKilled(EnemyActor enemy, int remainingCount)
         {
             RefreshWaveInfo();
+            if (enemy != null && _activeBosses.Remove(enemy))
+            {
+                if (enemy.Health != null)
+                {
+                    enemy.Health.HealthChanged -= OnTrackedBossHealthChanged;
+                }
+            }
+
+            RefreshBossHealthBar();
         }
 
-        private void OnStatChanged(StatType stat, float previous, float current)
+        private void OnTrackedBossHealthChanged(float current, float max)
         {
+            RefreshBossHealthBar();
+        }
+
+        private void RefreshBossHealthBar()
+        {
+            // Prune dead or inactive bosses
+            for (int i = _activeBosses.Count - 1; i >= 0; i--)
+            {
+                EnemyActor boss = _activeBosses[i];
+                if (boss == null || !boss.gameObject.activeInHierarchy || !boss.IsAlive)
+                {
+                    if (boss != null && boss.Health != null)
+                    {
+                        boss.Health.HealthChanged -= OnTrackedBossHealthChanged;
+                    }
+
+                    _activeBosses.RemoveAt(i);
+                }
+            }
+
+            bool showBossBar = _activeBosses.Count > 0 && (_runStateProvider == null || _runStateProvider.IsGameplayActive);
+            if (_bossHealthPanelRoot != null)
+            {
+                _bossHealthPanelRoot.SetActive(showBossBar);
+            }
+
+            if (!showBossBar)
+            {
+                return;
+            }
+
+            EnemyActor primaryBoss = _activeBosses[0];
+            float currentHp = primaryBoss.Health != null ? primaryBoss.Health.CurrentHealth : 0f;
+            float maxHp = primaryBoss.Health != null ? Mathf.Max(1f, primaryBoss.Health.MaxHealth) : 1f;
+
+            if (_bossNameText != null)
+            {
+                string displayName = primaryBoss.Definition != null ? primaryBoss.Definition.DisplayName.ToUpperInvariant() : "ARENA BOSS";
+                _bossNameText.text = $"⚔ {displayName} — BOSS ⚔";
+            }
+
+            ApplyBarFillAndAnchor(_bossHealthFillImage, currentHp / maxHp);
+
+            if (_bossHealthValueText != null)
+            {
+                _bossHealthValueText.text = $"{Mathf.CeilToInt(currentHp)} / {Mathf.CeilToInt(maxHp)}";
+            }
+        }
+
+        private void ClearTrackedBosses()
+        {
+            for (int i = 0; i < _activeBosses.Count; i++)
+            {
+                EnemyActor boss = _activeBosses[i];
+                if (boss != null && boss.Health != null)
+                {
+                    boss.Health.HealthChanged -= OnTrackedBossHealthChanged;
+                }
+            }
+
+            _activeBosses.Clear();
+        }
+
+        private void OnStatChanged(StatType stat, float previous, float current) => RefreshStatsSheet();
+
+        private void OnRunStateChanged(RunState previous, RunState current)
+        {
+            if (current != RunState.Intermission)
+            {
+                _hasActiveStatHighlight = false;
+                _statHighlightTimer = 0f;
+                if (_statsPanelRoot != null)
+                {
+                    _statsPanelRoot.transform.localScale = Vector3.one;
+                }
+            }
+
+            if (current == RunState.Intermission && _announcementPanelRoot != null)
+            {
+                _announcementTimer = 0f;
+                _announcementPanelRoot.SetActive(false);
+            }
+
+            UpdateStatsPanelVisibility(current);
+            RefreshBossHealthBar();
             RefreshStatsSheet();
+        }
+
+        private void OnGamblePresentationCompleted(GambleResult result)
+        {
+            if (result.IsSuccess)
+            {
+                NotifyStatGambleChange(result.AffectedStat, result.FinalStatDelta);
+            }
+        }
+
+        private void UpdateStatsPanelVisibility(RunState state)
+        {
+            bool showStats = state == RunState.Intermission;
+            if (_statsPanelRoot != null)
+            {
+                _statsPanelRoot.SetActive(showStats);
+            }
+            else if (_statsSheetText != null)
+            {
+                _statsSheetText.gameObject.SetActive(showStats);
+            }
         }
 
         private void RefreshWaveInfo()
@@ -192,26 +736,58 @@ namespace GoldAndGore.UI
             }
 
             _statsBuilder.Clear();
-            _statsBuilder.AppendLine("<b>PLAYER STATS</b>");
-            _statsBuilder.AppendLine($"Max Health: {_playerStats.GetValue(StatType.Health):F1}");
-            _statsBuilder.AppendLine($"Armor: {_playerStats.GetValue(StatType.Armor):F1}");
-            _statsBuilder.AppendLine($"Damage: {_playerStats.GetValue(StatType.Damage):F1}");
-            _statsBuilder.AppendLine($"Armor Pen: {_playerStats.GetValue(StatType.ArmorPenetration) * 100f:F1}%");
-            _statsBuilder.AppendLine($"Attack Speed: {_playerStats.GetValue(StatType.AttackSpeed):F2}x");
-            _statsBuilder.AppendLine($"Crit Chance: {_playerStats.GetValue(StatType.CriticalChance) * 100f:F1}%");
-            _statsBuilder.AppendLine($"Crit Damage: {_playerStats.GetValue(StatType.CriticalDamage) * 100f:F0}%");
-            _statsBuilder.AppendLine($"Move Speed: {_playerStats.GetValue(StatType.MovementSpeed):F2}");
-            _statsBuilder.AppendLine($"Life Steal: {_playerStats.GetValue(StatType.LifeSteal) * 100f:F1}%");
-            _statsBuilder.Append($"HP Regen: {_playerStats.GetValue(StatType.HealthRegeneration):F2}/s");
+            _statsBuilder.AppendLine("<b><size=26>PLAYER ATTRIBUTES</size></b>");
+            _statsBuilder.AppendLine();
+
+            AppendStatLine(StatType.Health, "Max Health", $"{_playerStats.GetValue(StatType.Health):F1}", isPercent: false);
+            AppendStatLine(StatType.Armor, "Armor", $"{_playerStats.GetValue(StatType.Armor):F1}", isPercent: false);
+            AppendStatLine(StatType.Damage, "Damage", $"{_playerStats.GetValue(StatType.Damage):F1}", isPercent: false);
+            AppendStatLine(StatType.ArmorPenetration, "Armor Pen", $"{_playerStats.GetValue(StatType.ArmorPenetration) * 100f:F1}%", isPercent: true);
+            AppendStatLine(StatType.AttackSpeed, "Attack Speed", $"{_playerStats.GetValue(StatType.AttackSpeed):F2}x", isPercent: false);
+            AppendStatLine(StatType.CriticalChance, "Crit Chance", $"{_playerStats.GetValue(StatType.CriticalChance) * 100f:F1}%", isPercent: true);
+            AppendStatLine(StatType.CriticalDamage, "Crit Damage", $"{_playerStats.GetValue(StatType.CriticalDamage) * 100f:F0}%", isPercent: true);
+            AppendStatLine(StatType.MovementSpeed, "Move Speed", $"{_playerStats.GetValue(StatType.MovementSpeed):F2}", isPercent: false);
+            AppendStatLine(StatType.LifeSteal, "Life Steal", $"{_playerStats.GetValue(StatType.LifeSteal) * 100f:F1}%", isPercent: true);
+            AppendStatLine(StatType.HealthRegeneration, "HP Regen", $"{_playerStats.GetValue(StatType.HealthRegeneration):F2}/s", isPercent: false);
+            AppendStatLine(StatType.GoldMultiplier, "Gold / Kill", $"{_playerStats.GetValue(StatType.GoldMultiplier):F2}x", isPercent: false, isLastLine: true);
 
             _statsSheetText.text = _statsBuilder.ToString();
         }
 
+        private void AppendStatLine(StatType stat, string label, string formattedValue, bool isPercent, bool isLastLine = false)
+        {
+            bool isHighlighted = _hasActiveStatHighlight && _highlightedStat == stat;
+            if (isHighlighted)
+            {
+                bool isPositive = _highlightedStatDelta >= 0f;
+                string colorHex = isPositive ? "#44FF66" : "#FF5555";
+                string sign = isPositive ? "+" : string.Empty;
+                string arrow = isPositive ? "▲" : "▼";
+                string deltaText = isPercent
+                    ? $"{sign}{_highlightedStatDelta * 100f:F1}%"
+                    : $"{sign}{_highlightedStatDelta:F2}";
+
+                _statsBuilder.Append($"<b><color={colorHex}>► {label}: {formattedValue}   ({deltaText} {arrow})</color></b>");
+            }
+            else
+            {
+                _statsBuilder.Append($"{label}: <b>{formattedValue}</b>");
+            }
+
+            if (!isLastLine)
+            {
+                _statsBuilder.AppendLine();
+            }
+        }
+
         private void UnsubscribeAll()
         {
+            ClearTrackedBosses();
+
             if (_playerHealth != null)
             {
                 _playerHealth.HealthChanged -= OnHealthChanged;
+                _playerHealth.Damaged -= OnPlayerDamaged;
             }
 
             if (_playerStats != null)
@@ -230,6 +806,21 @@ namespace GoldAndGore.UI
                 _waveManager.WaveStateChanged -= OnWaveStateChanged;
                 _waveManager.EnemySpawned -= OnEnemySpawned;
                 _waveManager.EnemyKilledInWave -= OnEnemyKilled;
+            }
+
+            if (_runStateProvider != null)
+            {
+                _runStateProvider.StateChanged -= OnRunStateChanged;
+            }
+
+            if (_gamblingController != null)
+            {
+                _gamblingController.GamblePresentationCompleted -= OnGamblePresentationCompleted;
+            }
+
+            if (_playerWeaponController != null)
+            {
+                _playerWeaponController.TargetHit -= OnPlayerTargetHit;
             }
         }
     }

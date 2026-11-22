@@ -2,6 +2,7 @@ using GoldAndGore.Combat;
 using GoldAndGore.Enemies;
 using GoldAndGore.Gambling;
 using GoldAndGore.Player;
+using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using GoldAndGore.UI;
 using GoldAndGore.Waves;
@@ -110,6 +111,13 @@ namespace GoldAndGore.Core
         {
             NormalizeSceneArenaProps();
 
+            GameAudioPresenter audioPresenter = GetComponent<GameAudioPresenter>();
+            if (audioPresenter == null)
+            {
+                audioPresenter = gameObject.AddComponent<GameAudioPresenter>();
+            }
+            audioPresenter.Initialize();
+
             if (_runStateController == null)
             {
                 _runStateController = GetComponent<RunStateController>();
@@ -190,7 +198,10 @@ namespace GoldAndGore.Core
                     playerHealth: _playerActor.Health,
                     playerStats: _playerActor.Stats,
                     goldWallet: _gamblingController.Wallet,
-                    waveManager: _waveManager);
+                    waveManager: _waveManager,
+                    runStateProvider: _runStateController,
+                    gamblingController: _gamblingController,
+                    playerWeaponController: _playerActor.WeaponController);
             }
 
             if (_intermissionMenuView != null)
@@ -282,6 +293,13 @@ namespace GoldAndGore.Core
             {
                 tableProp.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
                 SnapTransformToWalkableGround(tableProp.transform, 0f);
+
+                GameObject diceProp = GameObject.Find("Arena_GamblingDiceProp");
+                if (diceProp != null)
+                {
+                    diceProp.transform.localScale = new Vector3(0.18f, 0.18f, 0.18f);
+                    diceProp.transform.position = tableProp.transform.position + new Vector3(0.18f, 0.42f, -0.12f);
+                }
             }
         }
 
@@ -334,16 +352,24 @@ namespace GoldAndGore.Core
 
             // 1. HUD Layer
             var hudGo = CreateUiPanel("ArenaHUD", canvasGo.transform, new Color(0f, 0f, 0f, 0f), Vector2.zero, Vector2.one);
+            hudGo.GetComponent<Image>().raycastTarget = false;
             _hudView = hudGo.AddComponent<ArenaHudView>();
 
-            // Center Crosshair
+            // Full-screen subtle red damage & under-20% low-health filter overlay
+            var damageFilterGo = CreateUiPanel("DamageRedFilterOverlay", hudGo.transform, new Color(0.76f, 0.04f, 0.04f, 0f), Vector2.zero, Vector2.one);
+            Image damageFilterImg = damageFilterGo.GetComponent<Image>();
+            damageFilterImg.raycastTarget = false;
+
+            // Center Crosshair (flashes White on normal hit, Bright Yellow on Critical Hit)
             var crosshair = CreateUiPanel("Crosshair", hudGo.transform, new Color(1f, 0.9f, 0.6f, 0.85f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-            crosshair.GetComponent<RectTransform>().sizeDelta = new Vector2(6f, 6f);
+            crosshair.GetComponent<RectTransform>().sizeDelta = new Vector2(7f, 7f);
+            Image crosshairImg = crosshair.GetComponent<Image>();
+            crosshairImg.raycastTarget = false;
 
             // Top-left Health & Gold bar
             var topLeftPanel = CreateUiPanel("TopLeftStatus", hudGo.transform, new Color(0.08f, 0.06f, 0.06f, 0.82f), new Vector2(0.015f, 0.84f), new Vector2(0.26f, 0.98f));
-            var healthBg = CreateUiPanel("HealthBarBg", topLeftPanel.transform, new Color(0.25f, 0.05f, 0.05f, 1f), new Vector2(0.05f, 0.55f), new Vector2(0.95f, 0.88f));
-            var healthFillGo = CreateUiPanel("HealthBarFill", healthBg.transform, new Color(0.78f, 0.14f, 0.14f, 1f), Vector2.zero, Vector2.one);
+            var healthBg = CreateUiPanel("HealthBarBg", topLeftPanel.transform, new Color(0.22f, 0.04f, 0.04f, 1f), new Vector2(0.05f, 0.55f), new Vector2(0.95f, 0.88f));
+            var healthFillGo = CreateUiPanel("HealthBarFill", healthBg.transform, new Color(0.82f, 0.14f, 0.14f, 1f), Vector2.zero, Vector2.one);
             Image healthFillImg = healthFillGo.GetComponent<Image>();
             healthFillImg.type = Image.Type.Filled;
             healthFillImg.fillMethod = Image.FillMethod.Horizontal;
@@ -356,9 +382,36 @@ namespace GoldAndGore.Core
             Text waveText = CreateUiText("WaveText", topRightPanel.transform, defaultFont, "WAVE: 1 / 100", 26, TextAnchor.MiddleCenter, new Color(0.95f, 0.88f, 0.72f), new Vector2(0.05f, 0.50f), new Vector2(0.95f, 0.92f));
             Text enemiesText = CreateUiText("EnemiesText", topRightPanel.transform, defaultFont, "ENEMIES: 5", 22, TextAnchor.MiddleCenter, new Color(0.9f, 0.45f, 0.45f), new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.48f));
 
-            // Bottom-left 10-Stat Live Sheet
-            var statsPanel = CreateUiPanel("StatsSheetPanel", hudGo.transform, new Color(0.06f, 0.05f, 0.05f, 0.76f), new Vector2(0.015f, 0.03f), new Vector2(0.20f, 0.42f));
-            Text statsSheetText = CreateUiText("StatsSheetText", statsPanel.transform, defaultFont, "PLAYER STATS", 16, TextAnchor.UpperLeft, new Color(0.9f, 0.88f, 0.82f), new Vector2(0.06f, 0.04f), new Vector2(0.94f, 0.96f));
+            // Bottom-right Controls Reminder (Attack, Parry, Dash)
+            var controlsPanel = CreateUiPanel("ControlsHintPanel", hudGo.transform, new Color(0.06f, 0.05f, 0.05f, 0.70f), new Vector2(0.74f, 0.02f), new Vector2(0.985f, 0.11f));
+            CreateUiText("ControlsHintText", controlsPanel.transform, defaultFont, "<b>LMB (Hold)</b>: Attack   |   <b>RMB / F</b>: Parry\n<b>Left Alt / Q</b>: Dash   |   <b>Shift</b>: Sprint", 16, TextAnchor.MiddleCenter, new Color(0.90f, 0.86f, 0.78f), new Vector2(0.03f, 0.05f), new Vector2(0.97f, 0.95f));
+
+            // Top-Center Boss Health Bar (Hidden until a Boss Enemy spawns!)
+            var bossPanel = CreateUiPanel("BossHealthPanel", hudGo.transform, new Color(0.08f, 0.04f, 0.04f, 0.90f), new Vector2(0.29f, 0.87f), new Vector2(0.71f, 0.98f));
+            Text bossNameText = CreateUiText("BossNameText", bossPanel.transform, defaultFont, "⚔ USURPER KING — BOSS ⚔", 23, TextAnchor.MiddleCenter, new Color(1f, 0.82f, 0.28f), new Vector2(0.04f, 0.52f), new Vector2(0.96f, 0.94f));
+            var bossBarBg = CreateUiPanel("BossBarBg", bossPanel.transform, new Color(0.20f, 0.03f, 0.03f, 1f), new Vector2(0.04f, 0.12f), new Vector2(0.96f, 0.48f));
+            var bossBarFillGo = CreateUiPanel("BossBarFill", bossBarBg.transform, new Color(0.88f, 0.12f, 0.18f, 1f), Vector2.zero, Vector2.one);
+            Image bossBarFillImg = bossBarFillGo.GetComponent<Image>();
+            Text bossHpValueText = CreateUiText("BossHpValueText", bossBarBg.transform, defaultFont, "260 / 260", 18, TextAnchor.MiddleCenter, Color.white);
+            bossPanel.SetActive(false);
+
+            // Center-Upper Wave & Boss Event Announcement Banner
+            var announcementPanel = CreateUiPanel("WaveAnnouncementPanel", hudGo.transform, new Color(0.05f, 0.03f, 0.03f, 0.84f), new Vector2(0.24f, 0.68f), new Vector2(0.76f, 0.82f));
+            announcementPanel.GetComponent<Image>().raycastTarget = false;
+            Text announcementTitle = CreateUiText("AnnouncementTitle", announcementPanel.transform, defaultFont, "WAVE 1", 34, TextAnchor.MiddleCenter, new Color(1f, 0.85f, 0.32f), new Vector2(0.04f, 0.44f), new Vector2(0.96f, 0.94f));
+            announcementTitle.raycastTarget = false;
+            Text announcementSubtitle = CreateUiText("AnnouncementSubtitle", announcementPanel.transform, defaultFont, "Survive the Assault", 21, TextAnchor.MiddleCenter, new Color(0.94f, 0.90f, 0.84f), new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.44f));
+            announcementSubtitle.raycastTarget = false;
+            announcementPanel.SetActive(false);
+
+            // Large 10-Stat Sheet (Displayed ONLY during Intermission Gambling alongside the Roulette menu!)
+            var statsPanel = CreateUiPanel("StatsSheetPanel", canvasGo.transform, new Color(0.06f, 0.05f, 0.05f, 0.94f), new Vector2(0.03f, 0.14f), new Vector2(0.30f, 0.86f));
+            Text statsSheetText = CreateUiText("StatsSheetText", statsPanel.transform, defaultFont, "PLAYER ATTRIBUTES", 22, TextAnchor.UpperLeft, new Color(0.94f, 0.91f, 0.85f), new Vector2(0.07f, 0.05f), new Vector2(0.93f, 0.95f));
+            statsSheetText.lineSpacing = 1.18f;
+
+            // 2. Intermission Roulette Gambling Menu Layer (Positioned beside the large Stats Sheet)
+            var intermissionPanel = CreateUiPanel("IntermissionGamblingPanel", canvasGo.transform, new Color(0.05f, 0.04f, 0.04f, 0.94f), new Vector2(0.32f, 0.14f), new Vector2(0.96f, 0.86f));
+            _intermissionMenuView = intermissionPanel.AddComponent<IntermissionGamblingMenuView>();
 
             _hudView.Bind(
                 playerHealth: _playerActor.Health,
@@ -370,25 +423,51 @@ namespace GoldAndGore.Core
                 goldText: goldText,
                 waveText: waveText,
                 enemiesRemainingText: enemiesText,
-                statsSheetText: statsSheetText);
+                statsSheetText: statsSheetText,
+                statsPanelRoot: statsPanel,
+                damageFilterImage: damageFilterImg,
+                runStateProvider: _runStateController,
+                gamblingController: _gamblingController,
+                bossHealthPanelRoot: bossPanel,
+                bossNameText: bossNameText,
+                bossHealthFillImage: bossBarFillImg,
+                bossHealthValueText: bossHpValueText,
+                announcementPanelRoot: announcementPanel,
+                announcementTitleText: announcementTitle,
+                announcementSubtitleText: announcementSubtitle,
+                playerWeaponController: _playerActor.WeaponController,
+                crosshairImage: crosshairImg);
 
-            // 2. Intermission Roulette Gambling Menu Layer
-            var intermissionPanel = CreateUiPanel("IntermissionGamblingPanel", canvasGo.transform, new Color(0.05f, 0.04f, 0.04f, 0.93f), new Vector2(0.22f, 0.14f), new Vector2(0.78f, 0.86f));
-            _intermissionMenuView = intermissionPanel.AddComponent<IntermissionGamblingMenuView>();
+            Text intermissionHeader = CreateUiText("HeaderText", intermissionPanel.transform, defaultFont, "WAVE CLEARED — ROULETTE GAMBLE", 30, TextAnchor.MiddleCenter, new Color(1f, 0.84f, 0.28f), new Vector2(0.05f, 0.88f), new Vector2(0.95f, 0.97f));
+            Text intermissionGoldCost = CreateUiText("GoldAndCostText", intermissionPanel.transform, defaultFont, "GOLD: 0 | NEXT GAMBLE COST: 10", 22, TextAnchor.MiddleCenter, Color.white, new Vector2(0.05f, 0.80f), new Vector2(0.95f, 0.88f));
 
-            Text intermissionHeader = CreateUiText("HeaderText", intermissionPanel.transform, defaultFont, "WAVE CLEARED — ROULETTE GAMBLE", 32, TextAnchor.MiddleCenter, new Color(1f, 0.84f, 0.28f), new Vector2(0.05f, 0.84f), new Vector2(0.95f, 0.96f));
-            Text intermissionGoldCost = CreateUiText("GoldAndCostText", intermissionPanel.transform, defaultFont, "GOLD: 0 | NEXT GAMBLE COST: 25", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.05f, 0.72f), new Vector2(0.95f, 0.83f));
+            // 37-Pocket Spinning European Roulette Wheel Presentation (18 Red, 18 Black, 1 Green)
+            var wheelContainer = CreateUiPanel("RouletteWheelContainer", intermissionPanel.transform, new Color(0f, 0f, 0f, 0f), new Vector2(0.5f, 0.64f), new Vector2(0.5f, 0.64f));
+            RectTransform wheelContainerRt = wheelContainer.GetComponent<RectTransform>();
+            wheelContainerRt.sizeDelta = new Vector2(216f, 216f);
+            wheelContainer.GetComponent<Image>().raycastTarget = false;
 
-            var wheelBanner = CreateUiPanel("WheelPocketBanner", intermissionPanel.transform, new Color(0.16f, 0.14f, 0.14f, 1f), new Vector2(0.15f, 0.54f), new Vector2(0.85f, 0.69f));
+            var wheelDiscGo = CreateUiPanel("RouletteWheelDisc", wheelContainer.transform, Color.white, Vector2.zero, Vector2.one);
+            RectTransform wheelDiscRt = wheelDiscGo.GetComponent<RectTransform>();
+            Image wheelDiscImage = wheelDiscGo.GetComponent<Image>();
+            wheelDiscImage.sprite = RouletteWheelVisualGenerator.GetOrCreateWheelSprite();
+            wheelDiscImage.preserveAspect = true;
+            wheelDiscImage.raycastTarget = false;
+
+            // Golden 12 o'clock pointer marker indicating the winning pocket at the top of the wheel
+            Text wheelTopPointer = CreateUiText("WheelTopPointer", wheelContainer.transform, defaultFont, "<b>▼</b>", 28, TextAnchor.UpperCenter, new Color(1f, 0.86f, 0.22f, 1f), new Vector2(0.35f, 0.86f), new Vector2(0.65f, 1.12f));
+            wheelTopPointer.raycastTarget = false;
+
+            var wheelBanner = CreateUiPanel("WheelPocketBanner", intermissionPanel.transform, new Color(0.16f, 0.14f, 0.14f, 1f), new Vector2(0.15f, 0.41f), new Vector2(0.85f, 0.49f));
             Image wheelBannerImage = wheelBanner.GetComponent<Image>();
-            Text wheelPocketText = CreateUiText("WheelPocketText", wheelBanner.transform, defaultFont, "EUROPEAN ROULETTE WHEEL (18 RED / 18 BLACK / 1 GREEN)", 24, TextAnchor.MiddleCenter, Color.white);
+            Text wheelPocketText = CreateUiText("WheelPocketText", wheelBanner.transform, defaultFont, "EUROPEAN ROULETTE WHEEL (18 RED / 18 BLACK / 1 GREEN)", 21, TextAnchor.MiddleCenter, Color.white);
 
-            Text outcomeText = CreateUiText("OutcomeSummaryText", intermissionPanel.transform, defaultFont, "Choose Red (x2), Black (x2), or Green (x37) to gamble a random stat!", 21, TextAnchor.MiddleCenter, new Color(0.92f, 0.9f, 0.85f), new Vector2(0.06f, 0.39f), new Vector2(0.94f, 0.52f));
+            Text outcomeText = CreateUiText("OutcomeSummaryText", intermissionPanel.transform, defaultFont, "Choose Red (+100%), Black (+100%), or Green (+500%) to spin the 37-pocket wheel!", 19, TextAnchor.MiddleCenter, new Color(0.92f, 0.9f, 0.85f), new Vector2(0.06f, 0.29f), new Vector2(0.94f, 0.40f));
 
-            Button redBtn = CreateUiButton("BetRedButton", intermissionPanel.transform, defaultFont, "BET RED (x2)\n18 / 37", new Color(0.72f, 0.14f, 0.14f, 1f), new Vector2(0.07f, 0.21f), new Vector2(0.35f, 0.36f));
-            Button blackBtn = CreateUiButton("BetBlackButton", intermissionPanel.transform, defaultFont, "BET BLACK (x2)\n18 / 37", new Color(0.15f, 0.15f, 0.18f, 1f), new Vector2(0.37f, 0.21f), new Vector2(0.65f, 0.36f));
-            Button greenBtn = CreateUiButton("BetGreenButton", intermissionPanel.transform, defaultFont, "BET GREEN (x37)\n1 / 37", new Color(0.12f, 0.60f, 0.22f, 1f), new Vector2(0.67f, 0.21f), new Vector2(0.93f, 0.36f));
-            Button nextWaveBtn = CreateUiButton("NextWaveButton", intermissionPanel.transform, defaultFont, "CONTINUE TO NEXT WAVE", new Color(0.55f, 0.42f, 0.12f, 1f), new Vector2(0.25f, 0.05f), new Vector2(0.75f, 0.16f));
+            Button redBtn = CreateUiButton("BetRedButton", intermissionPanel.transform, defaultFont, "BET RED (+100%)\n18 / 37", new Color(0.72f, 0.14f, 0.14f, 1f), new Vector2(0.07f, 0.15f), new Vector2(0.35f, 0.28f));
+            Button blackBtn = CreateUiButton("BetBlackButton", intermissionPanel.transform, defaultFont, "BET BLACK (+100%)\n18 / 37", new Color(0.15f, 0.15f, 0.18f, 1f), new Vector2(0.37f, 0.15f), new Vector2(0.65f, 0.28f));
+            Button greenBtn = CreateUiButton("BetGreenButton", intermissionPanel.transform, defaultFont, "BET GREEN (+500%)\n1 / 37", new Color(0.12f, 0.60f, 0.22f, 1f), new Vector2(0.67f, 0.15f), new Vector2(0.93f, 0.28f));
+            Button nextWaveBtn = CreateUiButton("NextWaveButton", intermissionPanel.transform, defaultFont, "CONTINUE TO NEXT WAVE", new Color(0.55f, 0.42f, 0.12f, 1f), new Vector2(0.25f, 0.03f), new Vector2(0.75f, 0.13f));
 
             _intermissionMenuView.Bind(
                 gamblingController: _gamblingController,
@@ -403,7 +482,9 @@ namespace GoldAndGore.Core
                 betRedButton: redBtn,
                 betBlackButton: blackBtn,
                 betGreenButton: greenBtn,
-                nextWaveButton: nextWaveBtn);
+                nextWaveButton: nextWaveBtn,
+                rouletteWheelDiscTransform: wheelDiscRt,
+                rouletteWheelDiscImage: wheelDiscImage);
 
             // 3. Pause / Game Over / Victory Overlay Layer
             var overlayPanel = CreateUiPanel("RunEndOverlayPanel", canvasGo.transform, new Color(0.03f, 0.02f, 0.02f, 0.92f), new Vector2(0.26f, 0.24f), new Vector2(0.74f, 0.76f));

@@ -28,11 +28,21 @@ namespace GoldAndGore.Tests.EditMode.UI
                 Assert.IsNotNull(bootstrapper.IntermissionMenuView);
                 Assert.IsNotNull(bootstrapper.RunEndOverlayView);
 
-                // Wave 1 is active -> HUD displays Wave 1, Intermission menu is hidden
+                // Wave 1 is active -> HUD displays Wave 1, Wave Announcement Banner is shown, Intermission menu and Stats Sheet are hidden during combat
                 Assert.AreEqual(RunState.Playing, bootstrapper.RunStateController.CurrentState);
                 Assert.AreEqual(1, bootstrapper.WaveManager.CurrentWaveNumber);
                 Assert.IsFalse(bootstrapper.IntermissionMenuView.IsMenuVisible);
+                Assert.IsFalse(bootstrapper.HudView.IsStatsSheetVisible);
+                Assert.IsTrue(bootstrapper.HudView.IsAnnouncementVisible);
+                StringAssert.Contains("WAVE 1", bootstrapper.HudView.CurrentAnnouncementTitle);
                 StringAssert.Contains("WAVE: 1 / 100", bootstrapper.HudView.CurrentWaveDisplay);
+
+                // Verify health bar shrinkage, damage flash red filter, and under-20% low-health red filter
+                Assert.AreEqual(1f, bootstrapper.HudView.CurrentHealthFillRatio, 0.001f);
+                bootstrapper.PlayerActor.Health.ApplyDamage(85f); // 100 -> 15 HP (15%, under 20% threshold!)
+                Assert.AreEqual(0.15f, bootstrapper.HudView.CurrentHealthFillRatio, 0.001f);
+                Assert.IsTrue(bootstrapper.HudView.IsUnderLowHealthThreshold);
+                Assert.Greater(bootstrapper.HudView.CurrentDamageFilterAlpha, 0.10f);
 
                 // Award player 100 gold and transition to Intermission (as when Wave 1 clears)
                 bootstrapper.GamblingController.Wallet.TryAddGold(100);
@@ -58,6 +68,7 @@ namespace GoldAndGore.Tests.EditMode.UI
                 Assert.AreEqual(WaveProgressionState.Intermission, bootstrapper.WaveManager.CurrentState);
                 Assert.AreEqual(RunState.Intermission, bootstrapper.RunStateController.CurrentState);
                 Assert.IsTrue(bootstrapper.IntermissionMenuView.IsMenuVisible);
+                Assert.IsTrue(bootstrapper.HudView.IsStatsSheetVisible);
 
                 // Test roulette gamble with timed wheel spin presentation
                 bootstrapper.IntermissionMenuView.WheelSpinDurationSeconds = 0.5f;
@@ -75,16 +86,26 @@ namespace GoldAndGore.Tests.EditMode.UI
                 bootstrapper.IntermissionMenuView.OnBetBlackClicked();
                 Assert.AreEqual(goldBeforeGamble - cost, bootstrapper.GamblingController.CurrentGold);
 
-                // Advance wheel spin timer to completion (0.55s >= 0.50s)
+                // Advance wheel spin timer to completion (0.55s >= 0.50s) -> rotates 37-pocket wheel onto target pocket & triggers "+num" or "-num" highlight on Stats Sheet
                 bootstrapper.IntermissionMenuView.TickSpinPresentation(0.55f);
                 Assert.IsFalse(bootstrapper.IntermissionMenuView.IsPlayingSpinAnimation);
                 Assert.IsFalse(bootstrapper.GamblingController.IsResolving);
+                Assert.Greater(bootstrapper.IntermissionMenuView.CurrentWheelRotationZ, 360f);
+                Assert.GreaterOrEqual(bootstrapper.IntermissionMenuView.LastLandedPocketNumber, 0);
+                Assert.LessOrEqual(bootstrapper.IntermissionMenuView.LastLandedPocketNumber, 36);
+                StringAssert.Contains("►", bootstrapper.HudView.CurrentStatsDisplay);
 
-                // Continue to Wave 2 from Intermission menu
+                // Verify crosshair hit-marker flash (White for normal hit, Bright Yellow for Critical Hit)
+                bootstrapper.HudView.TriggerHitMarker(isCritical: true);
+                Assert.Greater(bootstrapper.HudView.CurrentHitMarkerTimer, 0f);
+                Assert.IsTrue(bootstrapper.HudView.LastHitMarkerWasCritical);
+
+                // Continue to Wave 2 from Intermission menu -> hides both Intermission menu and Stats Sheet
                 bootstrapper.IntermissionMenuView.OnNextWaveClicked();
                 Assert.AreEqual(2, bootstrapper.WaveManager.CurrentWaveNumber);
                 Assert.AreEqual(RunState.Playing, bootstrapper.RunStateController.CurrentState);
                 Assert.IsFalse(bootstrapper.IntermissionMenuView.IsMenuVisible);
+                Assert.IsFalse(bootstrapper.HudView.IsStatsSheetVisible);
             }
             finally
             {
@@ -208,9 +229,12 @@ namespace GoldAndGore.Tests.EditMode.UI
                 Vector3 armDirAfterInit = (lowerArmR.transform.position - upperArmR.transform.position).normalized;
                 Assert.Less(armDirAfterInit.y, -0.5f, "Upper arm must be lowered down from horizontal T-pose.");
 
-                // Kill character -> visualRoot tilts to death pose
+                // Kill character -> visualRoot tilts to death pose and HitFlash activates on damage
                 health.ApplyDamage(999f);
+                Assert.IsTrue(bridge.IsHitFlashActive);
                 bridge.SyncPresentation(0.5f);
+                Assert.IsFalse(bridge.IsHitFlashActive); // Cleared after 0.14s duration
+                Assert.IsTrue(bridge.LastSyncedDeadState);
                 Assert.AreNotEqual(Quaternion.identity, visualRoot.transform.localRotation);
 
                 // Respawn from pool (ResetPresentationForPool + Initialize) -> visualRoot is 100% upright (identity), never bent!

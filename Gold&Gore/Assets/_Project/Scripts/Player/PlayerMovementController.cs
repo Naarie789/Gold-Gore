@@ -1,13 +1,14 @@
+using System;
 using GoldAndGore.Core;
+using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using UnityEngine;
 
 namespace GoldAndGore.Player
 {
     /// <summary>
-    /// Handles first-person player locomotion using <see cref="CharacterController"/>.
-    /// Movement speed is dynamically read from <see cref="StatType.MovementSpeed"/> so any stat
-    /// changes from roulette gambling or modifiers take effect immediately.
+    /// Handles first-person player locomotion and burst Dash dodging using <see cref="CharacterController"/>.
+    /// Movement and Dash speeds dynamically scale with <see cref="StatType.MovementSpeed"/>.
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public sealed class PlayerMovementController : MonoBehaviour
@@ -27,6 +28,19 @@ namespace GoldAndGore.Player
         [SerializeField]
         private float _groundedPullVelocity = -2f;
 
+        [Header("Dash Mobility Tuning")]
+        [SerializeField]
+        [Min(1.2f)]
+        private float _dashSpeedMultiplier = 2.85f;
+
+        [SerializeField]
+        [Min(0.05f)]
+        private float _dashDurationSeconds = 0.22f;
+
+        [SerializeField]
+        [Min(0.1f)]
+        private float _dashCooldownSeconds = 1.45f;
+
         [Header("CharacterController Capsule Defaults")]
         [SerializeField]
         private float _capsuleHeight = 1.8f;
@@ -43,6 +57,9 @@ namespace GoldAndGore.Player
         private HealthComponent _health;
 
         private Vector3 _currentHorizontalVelocity;
+        private Vector3 _dashWorldDirection;
+        private float _dashTimeRemaining;
+        private float _dashCooldownRemaining;
         private float _verticalVelocity;
         private bool _isInitialized;
 
@@ -50,11 +67,22 @@ namespace GoldAndGore.Player
         public Vector3 CurrentHorizontalVelocity => _currentHorizontalVelocity;
         public float VerticalVelocity => _verticalVelocity;
         public bool IsGrounded => _characterController != null && _characterController.isGrounded;
+        public bool IsDashing => _dashTimeRemaining > 0f;
+        public float DashCooldownRemaining => _dashCooldownRemaining;
+        public Vector3 CurrentDashDirection => _dashWorldDirection;
+
+        public float DashNormalizedProgress =>
+            IsDashing && _dashDurationSeconds > 0.0001f
+                ? Mathf.Clamp01(1f - (_dashTimeRemaining / _dashDurationSeconds))
+                : 0f;
 
         public float CurrentMoveSpeedStat =>
             _statProvider != null
                 ? _statProvider.GetValue(StatType.MovementSpeed)
                 : EntityStatsDefinition.GetDefaultEntry(StatType.MovementSpeed).BaseValue;
+
+        public event Action<Vector3> DashStarted;
+        public event Action DashCompleted;
 
         private void Awake()
         {
@@ -82,6 +110,9 @@ namespace GoldAndGore.Player
             _runStateProvider = runStateProvider;
             _health = health;
             _currentHorizontalVelocity = Vector3.zero;
+            _dashWorldDirection = transform.forward;
+            _dashTimeRemaining = 0f;
+            _dashCooldownRemaining = 0f;
             _verticalVelocity = 0f;
             _isInitialized = true;
         }
@@ -101,8 +132,51 @@ namespace GoldAndGore.Player
             return true;
         }
 
+        public bool CanStartDash()
+        {
+            return CanMove() && !IsDashing && _dashCooldownRemaining <= 0f;
+        }
+
         /// <summary>
-        /// Computes the world-space horizontal velocity vector for a 2D move input and sprint state.
+        /// Starts a high-speed horizontal dash in the direction of <paramref name="moveInput"/>
+        /// (or forward along <c>transform.forward</c> if <paramref name="moveInput"/> is zero).
+        /// </summary>
+        public bool TryStartDash(Vector2 moveInput)
+        {
+            if (!_isInitialized)
+            {
+                Awake();
+            }
+
+            if (!CanStartDash())
+            {
+                return false;
+            }
+
+            Vector3 localDir = Vector3.forward;
+            if (!float.IsNaN(moveInput.x) && !float.IsNaN(moveInput.y) &&
+                !float.IsInfinity(moveInput.x) && !float.IsInfinity(moveInput.y) &&
+                moveInput.sqrMagnitude > 0.01f)
+            {
+                Vector2 normalized = moveInput.normalized;
+                localDir = new Vector3(normalized.x, 0f, normalized.y);
+            }
+
+            Vector3 worldDir = transform.TransformDirection(localDir);
+            worldDir.y = 0f;
+            _dashWorldDirection = worldDir.sqrMagnitude > 0.001f ? worldDir.normalized : Vector3.forward;
+
+            _dashTimeRemaining = Mathf.Max(0.05f, _dashDurationSeconds);
+            _dashCooldownRemaining = Mathf.Max(_dashTimeRemaining, _dashCooldownSeconds);
+            _currentHorizontalVelocity = _dashWorldDirection * (Mathf.Max(1f, CurrentMoveSpeedStat) * Mathf.Max(1.2f, _dashSpeedMultiplier));
+
+            GameAudioPresenter.Instance?.PlayDashWhoosh();
+            DashStarted?.Invoke(_dashWorldDirection);
+            return true;
+        }
+
+        /// <summary>
+        /// Computes the world-space horizontal velocity vector for a 2D move input, sprint state, or active Dash.
         /// Clamps diagonal input magnitude to 1 so diagonal movement is never faster than cardinal movement.
         /// </summary>
         public Vector3 ComputeHorizontalVelocity(Vector2 moveInput, bool isSprinting)
@@ -110,6 +184,12 @@ namespace GoldAndGore.Player
             if (!CanMove())
             {
                 return Vector3.zero;
+            }
+
+            float baseSpeed = Mathf.Max(0f, CurrentMoveSpeedStat);
+            if (IsDashing)
+            {
+                return _dashWorldDirection * (baseSpeed * Mathf.Max(1.2f, _dashSpeedMultiplier));
             }
 
             if (float.IsNaN(moveInput.x) || float.IsNaN(moveInput.y) ||
@@ -122,7 +202,7 @@ namespace GoldAndGore.Player
             Vector3 localDirection = new Vector3(clampedInput.x, 0f, clampedInput.y);
             Vector3 worldDirection = transform.TransformDirection(localDirection);
 
-            float speed = Mathf.Max(0f, CurrentMoveSpeedStat);
+            float speed = baseSpeed;
             if (isSprinting && clampedInput.sqrMagnitude > 0.0001f)
             {
                 speed *= Mathf.Max(1f, _sprintSpeedMultiplier);
@@ -132,7 +212,7 @@ namespace GoldAndGore.Player
         }
 
         /// <summary>
-        /// Advances player movement by <paramref name="deltaTime"/> seconds.
+        /// Advances player movement and dash timers by <paramref name="deltaTime"/> seconds.
         /// </summary>
         public void StepMovement(Vector2 moveInput, bool isSprinting, bool jumpPressed, float deltaTime)
         {
@@ -141,14 +221,36 @@ namespace GoldAndGore.Player
                 Awake();
             }
 
-            if (deltaTime <= 0f || _characterController == null || !_characterController.enabled)
+            if (deltaTime <= 0f)
             {
                 return;
             }
 
             if (!CanMove())
             {
+                _dashTimeRemaining = 0f;
                 _currentHorizontalVelocity = Vector3.zero;
+                return;
+            }
+
+            if (_dashCooldownRemaining > 0f)
+            {
+                _dashCooldownRemaining = Mathf.Max(0f, _dashCooldownRemaining - deltaTime);
+            }
+
+            if (_dashTimeRemaining > 0f)
+            {
+                _dashTimeRemaining = Mathf.Max(0f, _dashTimeRemaining - deltaTime);
+                if (_dashTimeRemaining <= 0f)
+                {
+                    DashCompleted?.Invoke();
+                }
+            }
+
+            _currentHorizontalVelocity = ComputeHorizontalVelocity(moveInput, isSprinting);
+
+            if (_characterController == null || !_characterController.enabled)
+            {
                 return;
             }
 
@@ -158,13 +260,12 @@ namespace GoldAndGore.Player
                 _verticalVelocity = _groundedPullVelocity;
             }
 
-            if (grounded && jumpPressed && _jumpHeight > 0f && _gravity < 0f)
+            if (grounded && jumpPressed && !IsDashing && _jumpHeight > 0f && _gravity < 0f)
             {
                 _verticalVelocity = Mathf.Sqrt(_jumpHeight * -2f * _gravity);
             }
 
             _verticalVelocity += _gravity * deltaTime;
-            _currentHorizontalVelocity = ComputeHorizontalVelocity(moveInput, isSprinting);
 
             Vector3 fullVelocity = _currentHorizontalVelocity + (Vector3.up * _verticalVelocity);
             _characterController.Move(fullVelocity * deltaTime);

@@ -15,50 +15,57 @@ MonoBehaviour:
   _redPocketWeight: 18
   _blackPocketWeight: 18
   _greenPocketWeight: 1
-  _redMultiplier: 2
-  _blackMultiplier: 2
-  _greenMultiplier: 37
-  _startingGambleCost: 25
-  _costGrowthRate: 1.35
+  _redMultiplier: 1
+  _blackMultiplier: 1
+  _greenMultiplier: 5
+  _statLossChanceOnLose: 0.1
+  _consolationGainFractionOnLose: 0.25
+  _statLossPenaltyMultiplier: 1
+  _startingGambleCost: 10
+  _costGrowthRate: 1.08
   _requireIntermissionState: 1
   _statRollRanges:
   - Stat: 0
     Operation: 0
-    MinRollAmount: 8
-    MaxRollAmount: 20
+    MinRollAmount: 4
+    MaxRollAmount: 9
   - Stat: 1
     Operation: 0
-    MinRollAmount: 2
-    MaxRollAmount: 6
+    MinRollAmount: 1
+    MaxRollAmount: 2.5
   - Stat: 2
     Operation: 0
-    MinRollAmount: 2
-    MaxRollAmount: 5
+    MinRollAmount: 1
+    MaxRollAmount: 2.4
   - Stat: 3
     Operation: 0
-    MinRollAmount: 0.02
-    MaxRollAmount: 0.05
+    MinRollAmount: 0.01
+    MaxRollAmount: 0.024
   - Stat: 4
     Operation: 0
-    MinRollAmount: 0.05
-    MaxRollAmount: 0.12
+    MinRollAmount: 0.025
+    MaxRollAmount: 0.06
   - Stat: 5
     Operation: 0
-    MinRollAmount: 0.02
-    MaxRollAmount: 0.05
+    MinRollAmount: 0.01
+    MaxRollAmount: 0.024
   - Stat: 6
     Operation: 0
-    MinRollAmount: 0.08
-    MaxRollAmount: 0.2
+    MinRollAmount: 0.04
+    MaxRollAmount: 0.09
   - Stat: 7
     Operation: 0
-    MinRollAmount: 0.25
-    MaxRollAmount: 0.6
+    MinRollAmount: 0.12
+    MaxRollAmount: 0.26
   - Stat: 8
     Operation: 0
-    MinRollAmount: 0.015
-    MaxRollAmount: 0.04
+    MinRollAmount: 0.007
+    MaxRollAmount: 0.017
   - Stat: 9
     Operation: 0
-    MinRollAmount: 0.5
-    MaxRollAmount: 2
+    MinRollAmount: 0.25
+    MaxRollAmount: 0.8
+  - Stat: 10
+    Operation: 0
+    MinRollAmount: 0.03
+    MaxRollAmount: 0.08

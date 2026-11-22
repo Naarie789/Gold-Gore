@@ -33,7 +33,8 @@ namespace GoldAndGore.Gambling
 
     /// <summary>
     /// ScriptableObject holding designer-tunable parameters for the European Roulette gambling system:
-    /// pocket weights (18 Red / 18 Black / 1 Green), colour multipliers (x2 / x2 / x37),
+    /// pocket weights (18 Red / 18 Black / 1 Green), win stat multipliers (100% on Red/Black, 500% large boost on Green),
+    /// loss rules (10% chance of losing stats; 90% chance of gaining 25% of the random stat),
     /// escalating cost progression, and per-stat random roll ranges.
     /// </summary>
     [CreateAssetMenu(fileName = "GamblingConfig", menuName = "GoldAndGore/Gambling/Gambling Config")]
@@ -52,35 +53,52 @@ namespace GoldAndGore.Gambling
         [Min(1)]
         private int _greenPocketWeight = 1;
 
-        [Header("Colour Stat Multipliers")]
+        [Header("Winning Stat Multipliers (1.0 = 100% of Rolled Stat)")]
         [SerializeField]
-        [Min(1f)]
-        private float _redMultiplier = 2f;
+        [Min(0.1f)]
+        private float _redMultiplier = 1f;
 
         [SerializeField]
-        [Min(1f)]
-        private float _blackMultiplier = 2f;
+        [Min(0.1f)]
+        private float _blackMultiplier = 1f;
 
+        [Tooltip("Large stat boost multiplier when winning on Green (e.g. 5.0 = 500% of the rolled stat).")]
         [SerializeField]
         [Min(1f)]
-        private float _greenMultiplier = 37f;
+        private float _greenMultiplier = 5f;
+
+        [Header("Losing Outcome Rules")]
+        [Tooltip("Probability [0..1] of losing stats when a roulette bet misses (default 0.10 = 10% chance).")]
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _statLossChanceOnLose = 0.10f;
+
+        [Tooltip("Fraction of the random stat added when a roulette bet misses but avoids the 10% stat-loss roll (default 0.25 = +25% stat added).")]
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _consolationGainFractionOnLose = 0.25f;
+
+        [Tooltip("Multiplier applied to the negative stat penalty when the 10% stat-loss triggers on a missed bet (default 1.0 = -100% of rolled stat).")]
+        [SerializeField]
+        [Min(0.05f)]
+        private float _statLossPenaltyMultiplier = 1.0f;
 
         [Header("Escalating Gold Cost Progression")]
         [SerializeField]
         [Min(1)]
-        private int _startingGambleCost = 25;
+        private int _startingGambleCost = 10;
 
         [Tooltip("Exponential growth factor per gamble: cost(n) = round(startCost * growthRate^(n - 1)), strictly increasing each gamble.")]
         [SerializeField]
         [Min(1.01f)]
-        private float _costGrowthRate = 1.35f;
+        private float _costGrowthRate = 1.08f;
 
         [Header("Access Rules")]
         [Tooltip("When true, gambling is only allowed during RunState.Intermission (intermission menu between waves).")]
         [SerializeField]
         private bool _requireIntermissionState = true;
 
-        [Header("Per-Stat Base Roll Ranges (Before Colour Multiplier/Divisor)")]
+        [Header("Per-Stat Base Roll Ranges (100% Win Basis)")]
         [SerializeField]
         private List<StatGambleRollRange> _statRollRanges = CreateDefaultStatRollRanges();
 
@@ -89,9 +107,13 @@ namespace GoldAndGore.Gambling
         public int GreenPocketWeight => Mathf.Max(1, _greenPocketWeight);
         public int TotalPocketWeight => RedPocketWeight + BlackPocketWeight + GreenPocketWeight;
 
-        public float RedMultiplier => Mathf.Max(1f, _redMultiplier);
-        public float BlackMultiplier => Mathf.Max(1f, _blackMultiplier);
+        public float RedMultiplier => Mathf.Max(0.1f, _redMultiplier);
+        public float BlackMultiplier => Mathf.Max(0.1f, _blackMultiplier);
         public float GreenMultiplier => Mathf.Max(1f, _greenMultiplier);
+
+        public float StatLossChanceOnLose => Mathf.Clamp01(_statLossChanceOnLose);
+        public float ConsolationGainFractionOnLose => Mathf.Clamp01(_consolationGainFractionOnLose);
+        public float StatLossPenaltyMultiplier => Mathf.Max(0.05f, _statLossPenaltyMultiplier);
 
         public int StartingGambleCost => Mathf.Max(1, _startingGambleCost);
         public float CostGrowthRate => Mathf.Max(1.01f, _costGrowthRate);
@@ -167,25 +189,27 @@ namespace GoldAndGore.Gambling
             switch (stat)
             {
                 case StatType.Health:
-                    return new StatGambleRollRange(StatType.Health, StatModifierOperation.Flat, 8f, 20f);
+                    return new StatGambleRollRange(StatType.Health, StatModifierOperation.Flat, 4f, 9f);
                 case StatType.Armor:
-                    return new StatGambleRollRange(StatType.Armor, StatModifierOperation.Flat, 2f, 6f);
+                    return new StatGambleRollRange(StatType.Armor, StatModifierOperation.Flat, 1f, 2.5f);
                 case StatType.Damage:
-                    return new StatGambleRollRange(StatType.Damage, StatModifierOperation.Flat, 2f, 5f);
+                    return new StatGambleRollRange(StatType.Damage, StatModifierOperation.Flat, 1f, 2.4f);
                 case StatType.ArmorPenetration:
-                    return new StatGambleRollRange(StatType.ArmorPenetration, StatModifierOperation.Flat, 0.02f, 0.05f);
+                    return new StatGambleRollRange(StatType.ArmorPenetration, StatModifierOperation.Flat, 0.01f, 0.024f);
                 case StatType.AttackSpeed:
-                    return new StatGambleRollRange(StatType.AttackSpeed, StatModifierOperation.Flat, 0.05f, 0.12f);
+                    return new StatGambleRollRange(StatType.AttackSpeed, StatModifierOperation.Flat, 0.025f, 0.06f);
                 case StatType.CriticalChance:
-                    return new StatGambleRollRange(StatType.CriticalChance, StatModifierOperation.Flat, 0.02f, 0.05f);
+                    return new StatGambleRollRange(StatType.CriticalChance, StatModifierOperation.Flat, 0.01f, 0.024f);
                 case StatType.CriticalDamage:
-                    return new StatGambleRollRange(StatType.CriticalDamage, StatModifierOperation.Flat, 0.08f, 0.20f);
+                    return new StatGambleRollRange(StatType.CriticalDamage, StatModifierOperation.Flat, 0.04f, 0.09f);
                 case StatType.MovementSpeed:
-                    return new StatGambleRollRange(StatType.MovementSpeed, StatModifierOperation.Flat, 0.25f, 0.60f);
+                    return new StatGambleRollRange(StatType.MovementSpeed, StatModifierOperation.Flat, 0.12f, 0.26f);
                 case StatType.LifeSteal:
-                    return new StatGambleRollRange(StatType.LifeSteal, StatModifierOperation.Flat, 0.015f, 0.04f);
+                    return new StatGambleRollRange(StatType.LifeSteal, StatModifierOperation.Flat, 0.007f, 0.017f);
                 case StatType.HealthRegeneration:
-                    return new StatGambleRollRange(StatType.HealthRegeneration, StatModifierOperation.Flat, 0.5f, 2.0f);
+                    return new StatGambleRollRange(StatType.HealthRegeneration, StatModifierOperation.Flat, 0.25f, 0.80f);
+                case StatType.GoldMultiplier:
+                    return new StatGambleRollRange(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.03f, 0.08f);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stat), stat, "Unknown StatType.");
             }

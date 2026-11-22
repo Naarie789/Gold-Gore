@@ -9,7 +9,7 @@ namespace GoldAndGore.Player
 {
     /// <summary>
     /// Root player coordinator for Rio in first-person mode.
-    /// Wires together player stats, health, movement, first-person look, melee combat, and Input System actions.
+    /// Wires together player stats, health, movement, Dash, first-person look, melee combat, Parry, and Input System actions.
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     [RequireComponent(typeof(HealthComponent))]
@@ -54,9 +54,13 @@ namespace GoldAndGore.Player
         private InputAction _moveAction;
         private InputAction _lookAction;
         private InputAction _attackAction;
+        private InputAction _parryAction;
+        private InputAction _dashAction;
         private InputAction _sprintAction;
         private InputAction _jumpAction;
         private bool _ownsRuntimeActionMap;
+        private bool _ownsDedicatedParryAction;
+        private bool _ownsDedicatedDashAction;
         private bool _isInitialized;
 
         public IStatProvider Stats => _stats;
@@ -90,11 +94,7 @@ namespace GoldAndGore.Player
                 _health.Died -= OnPlayerDied;
             }
 
-            if (_ownsRuntimeActionMap && _playerActionMap != null)
-            {
-                _playerActionMap.Dispose();
-                _playerActionMap = null;
-            }
+            DisposeCustomActions();
         }
 
         private void Update()
@@ -114,11 +114,21 @@ namespace GoldAndGore.Player
             _cameraController.ApplyLookInput(lookInput);
 
             Vector2 moveInput = _moveAction != null ? _moveAction.ReadValue<Vector2>() : Vector2.zero;
+
+            if (_dashAction != null && _dashAction.WasPressedThisFrame())
+            {
+                _movement.TryStartDash(moveInput);
+            }
+
             bool isSprinting = _sprintAction != null && _sprintAction.IsPressed();
             bool jumpPressed = _jumpAction != null && _jumpAction.WasPressedThisFrame();
             _movement.StepMovement(moveInput, isSprinting, jumpPressed, dt);
 
-            if (_attackAction != null && _attackAction.WasPressedThisFrame())
+            if (_parryAction != null && _parryAction.WasPressedThisFrame())
+            {
+                _weaponController.TryStartParry();
+            }
+            else if (_attackAction != null && (_attackAction.IsPressed() || _attackAction.WasPressedThisFrame()))
             {
                 _weaponController.TryStartAttack();
             }
@@ -207,6 +217,8 @@ namespace GoldAndGore.Player
 
         private void BindInputActions()
         {
+            DisposeCustomActions();
+
             if (_inputActionsAsset != null)
             {
                 _playerActionMap = _inputActionsAsset.FindActionMap("Player", throwIfNotFound: false);
@@ -222,8 +234,34 @@ namespace GoldAndGore.Player
             _moveAction = _playerActionMap.FindAction("Move", throwIfNotFound: false);
             _lookAction = _playerActionMap.FindAction("Look", throwIfNotFound: false);
             _attackAction = _playerActionMap.FindAction("Attack", throwIfNotFound: false);
+            _parryAction = _playerActionMap.FindAction("Parry", throwIfNotFound: false);
+            _dashAction = _playerActionMap.FindAction("Dash", throwIfNotFound: false);
             _sprintAction = _playerActionMap.FindAction("Sprint", throwIfNotFound: false);
             _jumpAction = _playerActionMap.FindAction("Jump", throwIfNotFound: false);
+
+            // If the assigned InputActionAsset didn't define "Parry" or "Dash" yet, create dedicated actions so Right-Click/F and LeftAlt/Q always work
+            if (_parryAction == null)
+            {
+                _parryAction = new InputAction("Parry", InputActionType.Button);
+                _parryAction.AddBinding("<Mouse>/rightButton");
+                _parryAction.AddBinding("<Keyboard>/f");
+                _parryAction.AddBinding("<Gamepad>/leftShoulder");
+                _ownsDedicatedParryAction = true;
+            }
+
+            if (_dashAction == null)
+            {
+                _dashAction = new InputAction("Dash", InputActionType.Button);
+                _dashAction.AddBinding("<Keyboard>/leftAlt");
+                _dashAction.AddBinding("<Keyboard>/q");
+                _dashAction.AddBinding("<Gamepad>/buttonEast");
+                _ownsDedicatedDashAction = true;
+            }
+
+            if (isActiveAndEnabled)
+            {
+                EnableInputActions();
+            }
         }
 
         private static InputActionMap CreateFallbackPlayerActionMap()
@@ -246,6 +284,16 @@ namespace GoldAndGore.Player
             attack.AddBinding("<Mouse>/leftButton");
             attack.AddBinding("<Gamepad>/buttonWest");
 
+            InputAction parry = map.AddAction("Parry", InputActionType.Button);
+            parry.AddBinding("<Mouse>/rightButton");
+            parry.AddBinding("<Keyboard>/f");
+            parry.AddBinding("<Gamepad>/leftShoulder");
+
+            InputAction dash = map.AddAction("Dash", InputActionType.Button);
+            dash.AddBinding("<Keyboard>/leftAlt");
+            dash.AddBinding("<Keyboard>/q");
+            dash.AddBinding("<Gamepad>/buttonEast");
+
             InputAction sprint = map.AddAction("Sprint", InputActionType.Button);
             sprint.AddBinding("<Keyboard>/leftShift");
             sprint.AddBinding("<Gamepad>/leftStickPress");
@@ -260,11 +308,39 @@ namespace GoldAndGore.Player
         private void EnableInputActions()
         {
             _playerActionMap?.Enable();
+            if (_ownsDedicatedParryAction) _parryAction?.Enable();
+            if (_ownsDedicatedDashAction) _dashAction?.Enable();
         }
 
         private void DisableInputActions()
         {
             _playerActionMap?.Disable();
+            if (_ownsDedicatedParryAction) _parryAction?.Disable();
+            if (_ownsDedicatedDashAction) _dashAction?.Disable();
+        }
+
+        private void DisposeCustomActions()
+        {
+            if (_ownsDedicatedParryAction && _parryAction != null)
+            {
+                _parryAction.Dispose();
+                _parryAction = null;
+                _ownsDedicatedParryAction = false;
+            }
+
+            if (_ownsDedicatedDashAction && _dashAction != null)
+            {
+                _dashAction.Dispose();
+                _dashAction = null;
+                _ownsDedicatedDashAction = false;
+            }
+
+            if (_ownsRuntimeActionMap && _playerActionMap != null)
+            {
+                _playerActionMap.Dispose();
+                _playerActionMap = null;
+                _ownsRuntimeActionMap = false;
+            }
         }
 
         private void OnPlayerDied(object killer)

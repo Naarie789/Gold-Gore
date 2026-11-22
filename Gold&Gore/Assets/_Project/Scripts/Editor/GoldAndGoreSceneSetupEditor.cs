@@ -171,7 +171,7 @@ namespace GoldAndGore.Editor
 
             Vector3 playerBasePos = SnapPositionToGround(new Vector3(0f, 0f, 0f), 0.05f);
 
-            // Center Gambling Table prop scaled to 0.4
+            // Center Gambling Table prop scaled to 0.4 + Gambling Dice prop on top of the table
             GameObject tableInstance = GameObject.Find("Arena_GamblingTableProp");
             if (tableInstance == null)
             {
@@ -187,6 +187,23 @@ namespace GoldAndGore.Editor
             {
                 tableInstance.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
                 tableInstance.transform.position = SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
+
+                GameObject diceInstance = GameObject.Find("Arena_GamblingDiceProp");
+                if (diceInstance == null)
+                {
+                    GameObject diceAsset = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/dice.glb");
+                    if (diceAsset != null)
+                    {
+                        diceInstance = (GameObject)PrefabUtility.InstantiatePrefab(diceAsset);
+                        diceInstance.name = "Arena_GamblingDiceProp";
+                    }
+                }
+
+                if (diceInstance != null)
+                {
+                    diceInstance.transform.localScale = new Vector3(0.18f, 0.18f, 0.18f);
+                    diceInstance.transform.position = tableInstance.transform.position + new Vector3(0.18f, 0.42f, -0.12f);
+                }
             }
 
             // 8 Perimeter Spawn Points snapped to map ground height
@@ -391,7 +408,10 @@ namespace GoldAndGore.Editor
                 () => EnemyDefinition.CreateRuntimeDefault(id, displayName, category, baseHealth, baseDamage, baseArmor, baseMoveSpeed, baseGold));
 
             GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(visualModelPath);
+            Texture2D paletteTex = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                "Assets/Free Medieval 3D People Low Poly Pack/texture/people_texture_map.png");
             AssignPrivateReference(def, "_visualPrefab", modelAsset);
+            AssignPrivateReference(def, "_visualTexture", paletteTex);
             return def;
         }
 

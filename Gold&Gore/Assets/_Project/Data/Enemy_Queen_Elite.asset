@@ -16,6 +16,7 @@ MonoBehaviour:
   _displayName: Crimson Queen
   _category: 3
   _visualPrefab: {fileID: 919132149155446097, guid: 99c63c15e040961488778cf1309914e7, type: 3}
+  _visualTexture: {fileID: 2800000, guid: 7043b34bef00f194992921f6fddc6b4a, type: 3}
   _baseHealth: 130
   _baseArmor: 30
   _baseDamage: 18

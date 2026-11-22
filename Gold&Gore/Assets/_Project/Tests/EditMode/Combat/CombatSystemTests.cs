@@ -230,5 +230,66 @@ namespace GoldAndGore.Tests.EditMode.Combat
                 Object.DestroyImmediate(rootGo);
             }
         }
+
+        [Test]
+        public void MeleeWeaponController_ParryNegatesEnemyAttack_AndStunsAttacker()
+        {
+            var playerGo = new GameObject("Player");
+            var enemyGo = new GameObject("Enemy");
+            WeaponDefinition weapon = WeaponDefinition.CreateRuntimeDefault();
+            GoldAndGore.Enemies.EnemyDefinition enemyDef = GoldAndGore.Enemies.EnemyDefinition.CreateRuntimeDefault(
+                baseHealth: 50f,
+                baseDamage: 20f);
+
+            try
+            {
+                var runState = playerGo.AddComponent<RunStateController>();
+                runState.Initialize(RunState.Playing);
+
+                var playerStats = new RuntimeStatBlock();
+                var playerHealth = playerGo.AddComponent<HealthComponent>();
+                playerHealth.Team = CombatTeam.Player;
+                playerHealth.Initialize(playerStats, runState);
+
+                var weaponController = playerGo.AddComponent<MeleeWeaponController>();
+                weaponController.Initialize(playerStats, playerHealth, new DamageCalculator(), runState, weapon);
+
+                playerGo.transform.position = Vector3.zero;
+                enemyGo.transform.position = new Vector3(0f, 0f, 1.2f); // Within 1.85m attack range
+
+                var enemy = enemyGo.AddComponent<GoldAndGore.Enemies.EnemyActor>();
+                enemy.InitializeForSpawn(
+                    enemyDef,
+                    GoldAndGore.Enemies.EnemyWaveScaleMultipliers.WaveOne,
+                    playerGo.transform,
+                    playerHealth,
+                    null,
+                    runState);
+
+                // Enemy enters AttackWindup, then completes windup (0.36s) -> enters AttackActive
+                enemy.TickAI(0.05f);
+                Assert.AreEqual(GoldAndGore.Enemies.EnemyAIState.AttackWindup, enemy.CurrentState);
+
+                // Player triggers Parry just before enemy strike lands!
+                Assert.IsTrue(weaponController.TryStartParry());
+                Assert.IsTrue(weaponController.IsParryWindowActive);
+
+                // Enemy transitions into AttackActive and strikes while player is parrying
+                enemy.TickAI(0.36f);
+                enemy.TickAI(0.02f);
+
+                // Player took 0 damage, enemy is Stunned, and player weapon returned to Idle for instant riposte
+                Assert.AreEqual(100f, playerHealth.CurrentHealth, 0.001f);
+                Assert.AreEqual(GoldAndGore.Enemies.EnemyAIState.Stunned, enemy.CurrentState);
+                Assert.AreEqual(MeleeAttackPhase.Idle, weaponController.CurrentPhase);
+            }
+            finally
+            {
+                Object.DestroyImmediate(enemyDef);
+                Object.DestroyImmediate(weapon);
+                Object.DestroyImmediate(enemyGo);
+                Object.DestroyImmediate(playerGo);
+            }
+        }
     }
 }

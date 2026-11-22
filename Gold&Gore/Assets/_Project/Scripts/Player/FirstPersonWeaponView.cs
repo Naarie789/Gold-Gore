@@ -5,8 +5,10 @@ namespace GoldAndGore.Player
 {
     /// <summary>
     /// Displays the equipped melee weapon held by a first-person forearm &amp; gauntlet grip,
-    /// applies locomotion view-bob while walking, and animates a full horizontal/diagonal
-    /// front sweep across the camera at the weapon's effective reach during <see cref="MeleeAttackPhase.Active"/>.
+    /// applies locomotion view-bob while walking, animates a full horizontal/diagonal
+    /// front sweep across the camera during <see cref="MeleeAttackPhase.Active"/>,
+    /// raises the blade into a cross-guard block during <see cref="MeleeAttackPhase.ParryActive"/>,
+    /// and tucks the blade into a streamlined lunge during <see cref="PlayerMovementController.IsDashing"/>.
     /// </summary>
     public sealed class FirstPersonWeaponView : MonoBehaviour
     {
@@ -28,6 +30,19 @@ namespace GoldAndGore.Player
 
         [SerializeField]
         private Vector3 _sweepEndLocalPosition = new Vector3(-0.56f, -0.20f, 0.90f);
+
+        [Header("First-Person Parry & Dash Poses")]
+        [SerializeField]
+        private Vector3 _parryLocalPosition = new Vector3(0.05f, -0.10f, 0.56f);
+
+        [SerializeField]
+        private Vector3 _parryLocalEuler = new Vector3(14f, -36f, 66f);
+
+        [SerializeField]
+        private Vector3 _dashLocalPosition = new Vector3(0.22f, -0.34f, 0.50f);
+
+        [SerializeField]
+        private Vector3 _dashLocalEuler = new Vector3(48f, -44f, 22f);
 
         [Header("First-Person Sweep Rotations")]
         [SerializeField]
@@ -71,6 +86,7 @@ namespace GoldAndGore.Player
         private Material _armSleeveMaterial;
         private Material _gauntletMaterial;
         private float _walkSwayPhase;
+        private float _parryClashRecoilTimer;
 
         public Transform WeaponSocket => _weaponSocket;
         public GameObject SpawnedVisualInstance => _spawnedVisualInstance;
@@ -81,7 +97,17 @@ namespace GoldAndGore.Player
             Transform cameraPivot,
             PlayerMovementController movementController = null)
         {
+            if (_weaponController != null)
+            {
+                _weaponController.ParrySucceeded -= OnParrySucceeded;
+            }
+
             _weaponController = weaponController;
+            if (_weaponController != null)
+            {
+                _weaponController.ParrySucceeded += OnParrySucceeded;
+            }
+
             _movementController = movementController != null
                 ? movementController
                 : GetComponentInParent<PlayerMovementController>();
@@ -111,6 +137,11 @@ namespace GoldAndGore.Player
 
         private void OnDestroy()
         {
+            if (_weaponController != null)
+            {
+                _weaponController.ParrySucceeded -= OnParrySucceeded;
+            }
+
             DestroyMaterialSafe(_slashTrailMaterial);
             DestroyMaterialSafe(_armSleeveMaterial);
             DestroyMaterialSafe(_gauntletMaterial);
@@ -131,15 +162,20 @@ namespace GoldAndGore.Player
             MeleeAttackPhase phase = _weaponController.CurrentPhase;
             float progress = _weaponController.CurrentPhaseNormalizedProgress;
             float reachScale = ComputeReachScale();
+            bool isDashing = _movementController != null && _movementController.IsDashing;
+
+            if (_parryClashRecoilTimer > 0f)
+            {
+                _parryClashRecoilTimer = Mathf.Max(0f, _parryClashRecoilTimer - Time.deltaTime);
+            }
 
             if (_slashTrail != null)
             {
-                _slashTrail.emitting = phase == MeleeAttackPhase.Active;
+                _slashTrail.emitting = phase == MeleeAttackPhase.Active || isDashing || _parryClashRecoilTimer > 0f;
             }
 
-            // Compute subtle locomotion bob when walking in Idle state so the held weapon & arm feel grounded
             Vector3 walkBobOffset = Vector3.zero;
-            if (phase == MeleeAttackPhase.Idle && _movementController != null)
+            if (phase == MeleeAttackPhase.Idle && !isDashing && _movementController != null)
             {
                 float speed = _movementController.CurrentHorizontalVelocity.magnitude;
                 if (speed > 0.1f)
@@ -208,15 +244,57 @@ namespace GoldAndGore.Player
                     break;
                 }
 
-                default:
+                case MeleeAttackPhase.ParryActive:
                 {
-                    float dt = Mathf.Clamp01(Time.deltaTime * _idleReturnLerpSpeed);
-                    Vector3 targetIdlePos = _idleLocalPosition + walkBobOffset;
-                    _weaponSocket.localPosition = Vector3.Lerp(_weaponSocket.localPosition, targetIdlePos, dt);
+                    float snapT = Mathf.Clamp01(Time.deltaTime * 28f);
+                    _weaponSocket.localPosition = Vector3.Lerp(_weaponSocket.localPosition, _parryLocalPosition, snapT);
                     _weaponSocket.localRotation = Quaternion.Slerp(
                         _weaponSocket.localRotation,
+                        Quaternion.Euler(_parryLocalEuler),
+                        snapT);
+                    break;
+                }
+
+                case MeleeAttackPhase.ParryRecovery:
+                {
+                    float t = SmoothStep01(progress);
+                    _weaponSocket.localPosition = Vector3.Lerp(_parryLocalPosition, _idleLocalPosition, t);
+                    _weaponSocket.localRotation = Quaternion.Slerp(
+                        Quaternion.Euler(_parryLocalEuler),
                         Quaternion.Euler(_idleLocalEuler),
-                        dt);
+                        t);
+                    break;
+                }
+
+                default:
+                {
+                    if (_parryClashRecoilTimer > 0f)
+                    {
+                        Vector3 recoilPos = _parryLocalPosition + new Vector3(0.08f, 0.06f, -0.10f);
+                        Quaternion recoilRot = Quaternion.Euler(_parryLocalEuler + new Vector3(-18f, 15f, -12f));
+                        float recoilT = Mathf.Clamp01(Time.deltaTime * 26f);
+                        _weaponSocket.localPosition = Vector3.Lerp(_weaponSocket.localPosition, recoilPos, recoilT);
+                        _weaponSocket.localRotation = Quaternion.Slerp(_weaponSocket.localRotation, recoilRot, recoilT);
+                    }
+                    else if (isDashing)
+                    {
+                        float dashT = Mathf.Clamp01(Time.deltaTime * 22f);
+                        _weaponSocket.localPosition = Vector3.Lerp(_weaponSocket.localPosition, _dashLocalPosition, dashT);
+                        _weaponSocket.localRotation = Quaternion.Slerp(
+                            _weaponSocket.localRotation,
+                            Quaternion.Euler(_dashLocalEuler),
+                            dashT);
+                    }
+                    else
+                    {
+                        float dt = Mathf.Clamp01(Time.deltaTime * _idleReturnLerpSpeed);
+                        Vector3 targetIdlePos = _idleLocalPosition + walkBobOffset;
+                        _weaponSocket.localPosition = Vector3.Lerp(_weaponSocket.localPosition, targetIdlePos, dt);
+                        _weaponSocket.localRotation = Quaternion.Slerp(
+                            _weaponSocket.localRotation,
+                            Quaternion.Euler(_idleLocalEuler),
+                            dt);
+                    }
                     break;
                 }
             }
@@ -255,10 +333,11 @@ namespace GoldAndGore.Player
             }
         }
 
-        /// <summary>
-        /// Builds a visible first-person gauntlet hand and forearm gripping the weapon hilt at <see cref="_weaponSocket"/>
-        /// so the sword never looks like it is floating detached in mid-air.
-        /// </summary>
+        private void OnParrySucceeded(object attacker)
+        {
+            _parryClashRecoilTimer = 0.16f;
+        }
+
         private void EnsureFirstPersonArmGripExists()
         {
             if (!_showFirstPersonArmGrip || _weaponSocket == null || _armGripRoot != null)
@@ -291,17 +370,15 @@ namespace GoldAndGore.Player
                 };
             }
 
-            // 1. Gauntlet Hand Grip wrapped around the sword handle at (0, -0.05, 0)
             CreateArmPart(
                 "GauntletGrip",
                 PrimitiveType.Capsule,
                 _armGripRoot.transform,
                 localPos: new Vector3(0f, -0.055f, 0.01f),
-                localEuler: new Vector3(0f, 0f, 0f),
+                localEuler: Vector3.zero,
                 localScale: new Vector3(0.085f, 0.075f, 0.095f),
                 _gauntletMaterial);
 
-            // 2. Armored Wrist Bracer
             CreateArmPart(
                 "WristBracer",
                 PrimitiveType.Cylinder,
@@ -311,7 +388,6 @@ namespace GoldAndGore.Player
                 localScale: new Vector3(0.095f, 0.09f, 0.095f),
                 _gauntletMaterial);
 
-            // 3. Forearm extending back toward the player's right shoulder
             CreateArmPart(
                 "ForearmSleeve",
                 PrimitiveType.Capsule,

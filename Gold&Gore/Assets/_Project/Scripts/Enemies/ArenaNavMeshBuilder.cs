@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using GoldAndGore.Player;
 using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -6,17 +8,14 @@ namespace GoldAndGore.Enemies
 {
     /// <summary>
     /// Builds or validates a runtime <see cref="NavMeshSurface"/> over the arena's physics colliders
-    /// (terrain, buildings, fences, rocks, and props) so <see cref="NavMeshAgent"/> enemies can pathfind intelligently.
+    /// using customized <see cref="NavMeshBuildSettings"/> (high step climb, slope angle, and compact agent radius)
+    /// so cobble stairs, road islands, porches, bridges, and narrow village paths in Slavica Free 2022 Version
+    /// connect into one continuous walkable NavMesh.
     /// </summary>
     public static class ArenaNavMeshBuilder
     {
-        private static readonly Vector3 DefaultBakeVolumeSize = new Vector3(110f, 50f, 110f);
+        private static readonly Vector3 DefaultBakeVolumeSize = new Vector3(140f, 60f, 140f);
 
-        /// <summary>
-        /// Ensures a playable NavMesh exists around <paramref name="arenaCenter"/>.
-        /// Uses <see cref="NavMeshCollectGeometry.PhysicsColliders"/> within a volume around the arena
-        /// so third-party environment meshes (such as Slavica Free 2022 Version) bake cleanly without requiring Read/Write mesh flags.
-        /// </summary>
         public static NavMeshSurface EnsureArenaNavMeshBuilt(Vector3 arenaCenter, bool forceRebuild = false)
         {
             if (!forceRebuild && HasNavMeshNear(arenaCenter, 4f))
@@ -24,7 +23,6 @@ namespace GoldAndGore.Enemies
                 return Object.FindAnyObjectByType<NavMeshSurface>();
             }
 
-            // Ensure there is at least one collider in the scene before attempting a physics-collider NavMesh bake
             Collider anyCollider = Object.FindAnyObjectByType<Collider>();
             if (anyCollider == null)
             {
@@ -54,8 +52,84 @@ namespace GoldAndGore.Enemies
             surface.size = DefaultBakeVolumeSize;
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
             surface.agentTypeID = 0;
+            surface.overrideVoxelSize = true;
+            surface.voxelSize = 0.10f;
 
-            surface.BuildNavMesh();
+            // Collect physics collider sources in the arena volume, excluding live Player/Enemy character colliders
+            var sources = new List<NavMeshBuildSource>();
+            var markups = new List<NavMeshBuildMarkup>();
+
+            PlayerActor[] players = Object.FindObjectsByType<PlayerActor>();
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (players[i] != null)
+                {
+                    markups.Add(new NavMeshBuildMarkup
+                    {
+                        root = players[i].transform,
+                        overrideArea = false,
+                        ignoreFromBuild = true
+                    });
+                }
+            }
+
+            EnemyActor[] enemies = Object.FindObjectsByType<EnemyActor>();
+            for (int i = 0; i < enemies.Length; i++)
+            {
+                if (enemies[i] != null)
+                {
+                    markups.Add(new NavMeshBuildMarkup
+                    {
+                        root = enemies[i].transform,
+                        overrideArea = false,
+                        ignoreFromBuild = true
+                    });
+                }
+            }
+
+            Bounds localBounds = new Bounds(arenaCenter, DefaultBakeVolumeSize);
+            NavMeshBuilder.CollectSources(
+                localBounds,
+                surface.layerMask,
+                NavMeshCollectGeometry.PhysicsColliders,
+                surface.defaultArea,
+                markups,
+                sources);
+
+            if (sources.Count == 0)
+            {
+                surface.BuildNavMesh();
+                return surface;
+            }
+
+            // Tune build settings so 0.46m cobble stairs, road islands, and narrow village paths connect seamlessly
+            NavMeshBuildSettings buildSettings = surface.GetBuildSettings();
+            buildSettings.agentRadius = 0.28f;
+            buildSettings.agentHeight = 1.8f;
+            buildSettings.agentClimb = 0.85f;
+            buildSettings.agentSlope = 58f;
+            buildSettings.overrideVoxelSize = true;
+            buildSettings.voxelSize = 0.10f;
+            buildSettings.minRegionArea = 0.5f;
+
+            surface.RemoveData();
+            NavMeshData data = NavMeshBuilder.BuildNavMeshData(
+                buildSettings,
+                sources,
+                localBounds,
+                surface.transform.position,
+                surface.transform.rotation);
+
+            if (data != null)
+            {
+                surface.navMeshData = data;
+                surface.AddData();
+            }
+            else
+            {
+                surface.BuildNavMesh();
+            }
+
             return surface;
         }
 

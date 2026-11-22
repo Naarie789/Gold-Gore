@@ -33,6 +33,10 @@ namespace GoldAndGore.Enemies
         [SerializeField]
         private GameObject _visualPrefab;
 
+        [Tooltip("Optional palette texture (e.g. Assets/Free Medieval 3D People Low Poly Pack/texture/people_texture_map.png) applied to enemy renderers.")]
+        [SerializeField]
+        private Texture2D _visualTexture;
+
         [Header("Base Attributes (Wave 1)")]
         [SerializeField]
         [Min(1f)]
@@ -100,6 +104,7 @@ namespace GoldAndGore.Enemies
         public string DisplayName => _displayName;
         public EnemyArchetypeCategory Category => _category;
         public GameObject VisualPrefab => _visualPrefab;
+        public Texture2D VisualTexture => _visualTexture;
 
         public float BaseHealth => Mathf.Max(1f, _baseHealth);
         public float BaseArmor => _baseArmor;

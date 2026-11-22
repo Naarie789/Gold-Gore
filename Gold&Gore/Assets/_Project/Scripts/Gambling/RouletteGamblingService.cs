@@ -14,10 +14,14 @@ namespace GoldAndGore.Gambling
     /// 1. Validates intermission state (when configured), resolution lock, eligible stats, and player gold balance.
     /// 2. Determines the roulette wheel outcome before any UI wheel animation plays.
     /// 3. Deducts gold exactly once and increments GambleCount only on a valid transaction.
-    /// 4. On a win (rolledColour == chosenColour):
-    ///      Selects a random stat not at MaxCap, rolls a positive base amount, and applies (+baseAmount * chosenColourMultiplier).
-    /// 5. On a loss (rolledColour != chosenColour):
-    ///      Selects a random stat not at MinCap, rolls a positive base amount, and applies (-baseAmount / chosenColourMultiplier).
+    /// 4. On a WIN (rolledColour == chosenColour):
+    ///      Player receives 100% of the random rolled stat (+baseRoll * 1.0 on Red/Black),
+    ///      or a large multiplied stat boost on Green (+baseRoll * GreenMultiplier, e.g. 500%).
+    /// 5. On a LOSS (rolledColour != chosenColour):
+    ///      Rolls a 10% chance (<see cref="GamblingConfig.StatLossChanceOnLose"/>) of losing stats:
+    ///      - 10% chance: loses the random stat amount (-baseRoll * StatLossPenaltyMultiplier).
+    ///      - 90% chance: does not lose stats, and instead gains +25% (<see cref="GamblingConfig.ConsolationGainFractionOnLose"/>)
+    ///        of the random stat added (+baseRoll * 0.25).
     /// 6. Locks out duplicate/repeated clicks while a spin presentation is resolving until <see cref="CompleteCurrentResolution"/> is called.
     /// </summary>
     public sealed class RouletteGamblingService
@@ -80,7 +84,7 @@ namespace GoldAndGore.Gambling
                 return false;
             }
 
-            if (!HasAnyEligibleStat(isWin: true) && !HasAnyEligibleStat(isWin: false))
+            if (!HasAnyEligibleStat(isPositiveGain: true) && !HasAnyEligibleStat(isPositiveGain: false))
             {
                 failureReason = GambleFailureReason.NoEligibleStats;
                 return false;
@@ -103,15 +107,47 @@ namespace GoldAndGore.Gambling
                 return GambleResult.Failed(failureReason, chosenColour);
             }
 
-            // Roll authoritative roulette colour outcome using a single weighted random roll
+            // 1. Roll authoritative roulette colour outcome using a single weighted random roll
             RouletteColour rolledColour = RollWheelOutcome();
             bool isWin = rolledColour == chosenColour;
 
-            // Gather eligible stats for this outcome direction (fallback to all stats if only the opposite direction was available)
-            PopulateEligibleStats(isWin, _eligibleStatsBuffer);
+            // 2. Determine whether this roll produces a positive stat gain or the 10% negative stat penalty
+            float effectiveStatFactor;
+            bool isPositiveStatChange;
+
+            if (isWin)
+            {
+                isPositiveStatChange = true;
+                effectiveStatFactor = Mathf.Max(0.1f, _config.GetColourMultiplier(chosenColour));
+            }
+            else
+            {
+                // On a loss: 10% chance to lose stats, 90% chance to gain +25% of the random stat roll
+                float lossPenaltyRoll01 = _random.NextFloat01();
+                bool triggeredStatPenalty = lossPenaltyRoll01 < _config.StatLossChanceOnLose;
+
+                if (triggeredStatPenalty)
+                {
+                    isPositiveStatChange = false;
+                    effectiveStatFactor = -_config.StatLossPenaltyMultiplier;
+                }
+                else
+                {
+                    isPositiveStatChange = true;
+                    effectiveStatFactor = _config.ConsolationGainFractionOnLose;
+                }
+            }
+
+            // 3. Gather eligible stats for this change direction
+            PopulateEligibleStats(isPositiveStatChange, _eligibleStatsBuffer);
             if (_eligibleStatsBuffer.Count == 0)
             {
-                return GambleResult.Failed(GambleFailureReason.NoEligibleStats, chosenColour);
+                // Fallback to opposite direction if all stats in primary direction were capped
+                PopulateEligibleStats(!isPositiveStatChange, _eligibleStatsBuffer);
+                if (_eligibleStatsBuffer.Count == 0)
+                {
+                    return GambleResult.Failed(GambleFailureReason.NoEligibleStats, chosenColour);
+                }
             }
 
             int cost = NextGambleCost;
@@ -128,12 +164,7 @@ namespace GoldAndGore.Gambling
             StatGambleRollRange rollRange = _config.GetRollRange(selectedStat);
 
             float baseRoll = _random.Range(rollRange.MinRollAmount, rollRange.MaxRollAmount);
-            float colourMultiplier = Mathf.Max(1f, _config.GetColourMultiplier(chosenColour));
-
-            // Win: +baseRoll * colourMultiplier. Loss: -baseRoll / colourMultiplier.
-            float finalDelta = isWin
-                ? baseRoll * colourMultiplier
-                : -(baseRoll / colourMultiplier);
+            float finalDelta = baseRoll * effectiveStatFactor;
 
             if (float.IsNaN(finalDelta) || float.IsInfinity(finalDelta))
             {
@@ -160,7 +191,7 @@ namespace GoldAndGore.Gambling
                 chosenColour: chosenColour,
                 rolledColour: rolledColour,
                 isWin: isWin,
-                colourMultiplier: colourMultiplier,
+                colourMultiplier: Mathf.Abs(effectiveStatFactor),
                 affectedStat: selectedStat,
                 modifierOperation: rollRange.Operation,
                 baseRolledStatAmount: baseRoll,
@@ -220,17 +251,17 @@ namespace GoldAndGore.Gambling
             _lastResult = default;
         }
 
-        private bool HasAnyEligibleStat(bool isWin)
+        private bool HasAnyEligibleStat(bool isPositiveGain)
         {
             for (int i = 0; i < AllStats.Length; i++)
             {
                 StatType stat = AllStats[i];
-                if (isWin && !_playerStats.IsAtMaxCap(stat))
+                if (isPositiveGain && !_playerStats.IsAtMaxCap(stat))
                 {
                     return true;
                 }
 
-                if (!isWin && !_playerStats.IsAtMinCap(stat))
+                if (!isPositiveGain && !_playerStats.IsAtMinCap(stat))
                 {
                     return true;
                 }
@@ -239,13 +270,13 @@ namespace GoldAndGore.Gambling
             return false;
         }
 
-        private void PopulateEligibleStats(bool isWin, List<StatType> buffer)
+        private void PopulateEligibleStats(bool isPositiveGain, List<StatType> buffer)
         {
             buffer.Clear();
             for (int i = 0; i < AllStats.Length; i++)
             {
                 StatType stat = AllStats[i];
-                bool eligible = isWin
+                bool eligible = isPositiveGain
                     ? !_playerStats.IsAtMaxCap(stat)
                     : !_playerStats.IsAtMinCap(stat);
 

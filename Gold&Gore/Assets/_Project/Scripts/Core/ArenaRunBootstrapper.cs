@@ -37,6 +37,9 @@ namespace GoldAndGore.Core
         [SerializeField]
         private EnemyDefinition _fallbackEnemyDefinition;
 
+        [SerializeField]
+        private WeaponDropConfig _weaponDropConfig;
+
         [Header("Run Tuning")]
         [SerializeField]
         [Min(0)]
@@ -72,8 +75,14 @@ namespace GoldAndGore.Core
         private IntermissionGamblingMenuView _intermissionMenuView;
 
         [SerializeField]
+        private IntermissionArmoryView _intermissionArmoryView;
+
+        [SerializeField]
         private RunEndOverlayView _runEndOverlayView;
 
+        private PlayerWeaponInventory _weaponInventory;
+        private WeaponDropService _weaponDropService;
+        private Text _armoryButtonLabel;
         private Vector3 _initialPlayerPosition;
         private Quaternion _initialPlayerRotation;
         private bool _isInitialized;
@@ -84,13 +93,30 @@ namespace GoldAndGore.Core
         public WaveManager WaveManager => _waveManager;
         public ArenaHudView HudView => _hudView;
         public IntermissionGamblingMenuView IntermissionMenuView => _intermissionMenuView;
+        public IntermissionArmoryView IntermissionArmoryView => _intermissionArmoryView;
         public RunEndOverlayView RunEndOverlayView => _runEndOverlayView;
+        public PlayerWeaponInventory WeaponInventory => _weaponInventory;
+        public WeaponDropService WeaponDropService => _weaponDropService;
 
         private void Awake()
         {
             if (!_isInitialized)
             {
                 InitializeRun(_autoStartWaveOneOnAwake);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_waveManager != null)
+            {
+                _waveManager.EnemyKilledInWave -= OnWaveEnemyKilledForDrops;
+            }
+
+            if (_weaponInventory != null)
+            {
+                _weaponInventory.WeaponUnlocked -= OnInventoryWeaponUnlocked;
+                _weaponInventory.WeaponSold -= OnInventoryWeaponSold;
             }
         }
 
@@ -161,13 +187,6 @@ namespace GoldAndGore.Core
                 }
             }
 
-            _gamblingController.Initialize(
-                playerStats: _playerActor.Stats,
-                runStateProvider: _runStateController,
-                randomSource: randomSource,
-                startingGold: _startingGold,
-                configOverride: _gamblingConfig);
-
             if (_waveManager == null)
             {
                 _waveManager = GetComponent<WaveManager>();
@@ -176,6 +195,14 @@ namespace GoldAndGore.Core
                     _waveManager = gameObject.AddComponent<WaveManager>();
                 }
             }
+
+            _gamblingController.Initialize(
+                playerStats: _playerActor.Stats,
+                runStateProvider: _runStateController,
+                randomSource: randomSource,
+                startingGold: _startingGold,
+                configOverride: _gamblingConfig,
+                waveNumberProvider: () => _waveManager != null ? _waveManager.CurrentWaveNumber : 1);
 
             _waveManager.Initialize(
                 config: _waveProgressionConfig,
@@ -186,6 +213,23 @@ namespace GoldAndGore.Core
                 randomSource: randomSource,
                 fallbackEnemyDefinition: _fallbackEnemyDefinition,
                 spawnPoints: _enemySpawnPoints);
+
+            _weaponInventory = new PlayerWeaponInventory(
+                weaponController: _playerActor.WeaponController,
+                starterWeapon: _playerActor.WeaponController != null ? _playerActor.WeaponController.EquippedWeapon : _startingWeaponDefinition,
+                runStateProvider: _runStateController);
+
+            _weaponDropService = new WeaponDropService(
+                config: _weaponDropConfig,
+                inventory: _weaponInventory,
+                randomSource: randomSource);
+
+            _waveManager.EnemyKilledInWave -= OnWaveEnemyKilledForDrops;
+            _waveManager.EnemyKilledInWave += OnWaveEnemyKilledForDrops;
+            _weaponInventory.WeaponUnlocked -= OnInventoryWeaponUnlocked;
+            _weaponInventory.WeaponUnlocked += OnInventoryWeaponUnlocked;
+            _weaponInventory.WeaponSold -= OnInventoryWeaponSold;
+            _weaponInventory.WeaponSold += OnInventoryWeaponSold;
 
             if (_autoBuildCanvasIfMissing && (_hudView == null || _intermissionMenuView == null || _runEndOverlayView == null))
             {
@@ -219,6 +263,7 @@ namespace GoldAndGore.Core
                     onRestartRequested: RestartRun);
             }
 
+            RefreshArmoryButtonLabel();
             _isInitialized = true;
 
             if (startWaveOne)
@@ -267,11 +312,66 @@ namespace GoldAndGore.Core
 
             _gamblingController.Wallet.Reset(_startingGold);
             _gamblingController.GamblingService.ResetRun();
+            _weaponInventory?.ResetToStarter(_startingWeaponDefinition);
+            _intermissionArmoryView?.CloseArmory();
+            _intermissionArmoryView?.RefreshArmoryList();
+            RefreshArmoryButtonLabel();
 
             _runStateController.ResetRun(RunState.WaitingToStart);
             _waveManager.StartRun();
             _hudView?.RefreshAll();
             _intermissionMenuView?.RefreshMenuState();
+        }
+
+        private void OnWaveEnemyKilledForDrops(EnemyActor enemy, int remainingCount)
+        {
+            if (enemy == null || _weaponDropService == null)
+            {
+                return;
+            }
+
+            EnemyArchetypeCategory category = enemy.Definition != null
+                ? enemy.Definition.Category
+                : EnemyArchetypeCategory.Basic;
+
+            WeaponDropOutcome outcome = _weaponDropService.RollDropForEnemyKill(
+                category,
+                Mathf.Max(1, _waveManager != null ? _waveManager.CurrentWaveNumber : 1));
+
+            if (outcome.DroppedWeapon && outcome.WeaponInstance != null)
+            {
+                WeaponInstance dropped = outcome.WeaponInstance;
+                Color rarityColor = IntermissionArmoryView.GetRarityColor(dropped.Rarity);
+                FloatingDamageNumberSpawner.SpawnStatusText(
+                    enemy.transform.position + (Vector3.up * 2.1f),
+                    $"DROP: Lv.{dropped.Level} {dropped.DisplayName.ToUpperInvariant()}!",
+                    rarityColor);
+
+                GameAudioPresenter.Instance?.PlayRouletteWin(dropped.Rarity >= WeaponRarity.Epic);
+                _hudView?.ShowAnnouncement(
+                    $"⚔ Lv.{dropped.Level} {dropped.DisplayName.ToUpperInvariant()} ⚔",
+                    $"{dropped.Rarity} Weapon — Equip or Sell between waves in the Armory!",
+                    rarityColor,
+                    durationSeconds: 3.1f);
+            }
+        }
+
+        private void OnInventoryWeaponUnlocked(WeaponInstance _)
+        {
+            RefreshArmoryButtonLabel();
+        }
+
+        private void OnInventoryWeaponSold(WeaponInstance _, int __)
+        {
+            RefreshArmoryButtonLabel();
+        }
+
+        private void RefreshArmoryButtonLabel()
+        {
+            if (_armoryButtonLabel != null && _weaponInventory != null)
+            {
+                _armoryButtonLabel.text = $"ARMORY ({_weaponInventory.OwnedCount})";
+            }
         }
 
         private static void NormalizeSceneArenaProps()
@@ -467,7 +567,62 @@ namespace GoldAndGore.Core
             Button redBtn = CreateUiButton("BetRedButton", intermissionPanel.transform, defaultFont, "BET RED (+100%)\n18 / 37", new Color(0.72f, 0.14f, 0.14f, 1f), new Vector2(0.07f, 0.15f), new Vector2(0.35f, 0.28f));
             Button blackBtn = CreateUiButton("BetBlackButton", intermissionPanel.transform, defaultFont, "BET BLACK (+100%)\n18 / 37", new Color(0.15f, 0.15f, 0.18f, 1f), new Vector2(0.37f, 0.15f), new Vector2(0.65f, 0.28f));
             Button greenBtn = CreateUiButton("BetGreenButton", intermissionPanel.transform, defaultFont, "BET GREEN (+500%)\n1 / 37", new Color(0.12f, 0.60f, 0.22f, 1f), new Vector2(0.67f, 0.15f), new Vector2(0.93f, 0.28f));
-            Button nextWaveBtn = CreateUiButton("NextWaveButton", intermissionPanel.transform, defaultFont, "CONTINUE TO NEXT WAVE", new Color(0.55f, 0.42f, 0.12f, 1f), new Vector2(0.25f, 0.03f), new Vector2(0.75f, 0.13f));
+            Button armoryBtn = CreateUiButton("OpenArmoryButton", intermissionPanel.transform, defaultFont, "ARMORY (1)", new Color(0.22f, 0.34f, 0.56f, 1f), new Vector2(0.07f, 0.03f), new Vector2(0.39f, 0.13f));
+            _armoryButtonLabel = armoryBtn.GetComponentInChildren<Text>();
+            Button nextWaveBtn = CreateUiButton("NextWaveButton", intermissionPanel.transform, defaultFont, "CONTINUE TO NEXT WAVE", new Color(0.55f, 0.42f, 0.12f, 1f), new Vector2(0.42f, 0.03f), new Vector2(0.93f, 0.13f));
+
+            // 2b. Intermission Armory (Weapon Switcher Drawer)
+            var armoryPanel = CreateUiPanel("IntermissionArmoryPanel", canvasGo.transform, new Color(0.05f, 0.05f, 0.06f, 0.97f), new Vector2(0.32f, 0.14f), new Vector2(0.96f, 0.86f));
+            _intermissionArmoryView = armoryPanel.AddComponent<IntermissionArmoryView>();
+
+            Text armoryHeader = CreateUiText("ArmoryHeaderText", armoryPanel.transform, defaultFont, "ARMORY — UNLOCKED WEAPONS (1)", 28, TextAnchor.MiddleCenter, new Color(0.55f, 0.82f, 1f), new Vector2(0.04f, 0.88f), new Vector2(0.96f, 0.97f));
+            Text armoryEquippedSummary = CreateUiText("ArmoryEquippedSummary", armoryPanel.transform, defaultFont, "EQUIPPED:", 18, TextAnchor.MiddleCenter, Color.white, new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.88f));
+
+            var scrollGo = CreateUiPanel("ArmoryScrollArea", armoryPanel.transform, new Color(0.03f, 0.03f, 0.04f, 0.85f), new Vector2(0.04f, 0.16f), new Vector2(0.96f, 0.79f));
+            ScrollRect scrollRect = scrollGo.AddComponent<ScrollRect>();
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.scrollSensitivity = 28f;
+            scrollGo.AddComponent<RectMask2D>();
+
+            var contentGo = new GameObject("Content");
+            contentGo.transform.SetParent(scrollGo.transform, worldPositionStays: false);
+            RectTransform contentRt = contentGo.AddComponent<RectTransform>();
+            contentRt.anchorMin = new Vector2(0f, 1f);
+            contentRt.anchorMax = new Vector2(1f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.offsetMin = Vector2.zero;
+            contentRt.offsetMax = Vector2.zero;
+
+            VerticalLayoutGroup vlg = contentGo.AddComponent<VerticalLayoutGroup>();
+            vlg.spacing = 8f;
+            vlg.padding = new RectOffset(10, 10, 10, 10);
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            ContentSizeFitter csf = contentGo.AddComponent<ContentSizeFitter>();
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            scrollRect.viewport = scrollGo.GetComponent<RectTransform>();
+            scrollRect.content = contentRt;
+
+            Button closeArmoryBtn = CreateUiButton("CloseArmoryButton", armoryPanel.transform, defaultFont, "BACK TO ROULETTE", new Color(0.45f, 0.20f, 0.18f, 1f), new Vector2(0.28f, 0.04f), new Vector2(0.72f, 0.13f));
+
+            _intermissionArmoryView.Bind(
+                inventory: _weaponInventory,
+                runStateProvider: _runStateController,
+                wallet: _gamblingController.Wallet,
+                waveManager: _waveManager,
+                armoryRootPanel: armoryPanel,
+                headerText: armoryHeader,
+                equippedSummaryText: armoryEquippedSummary,
+                weaponListContainer: contentRt,
+                closeButton: closeArmoryBtn,
+                font: defaultFont);
+
+            armoryBtn.onClick.AddListener(() => _intermissionArmoryView?.OpenArmory());
 
             _intermissionMenuView.Bind(
                 gamblingController: _gamblingController,

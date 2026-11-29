@@ -83,15 +83,26 @@ namespace GoldAndGore.Gambling
         [Min(0.05f)]
         private float _statLossPenaltyMultiplier = 1.0f;
 
-        [Header("Escalating Gold Cost Progression")]
+        [Header("Gold Cost Progression (Polynomial — Keeps 3–5 Rolls/Wave Through Wave 100)")]
         [SerializeField]
         [Min(1)]
         private int _startingGambleCost = 10;
 
-        [Tooltip("Exponential growth factor per gamble: cost(n) = round(startCost * growthRate^(n - 1)), strictly increasing each gamble.")]
+        [Tooltip("Linear gold cost added per completed gamble: cost(n) = round(start + linear*n + quad*n^2).")]
         [SerializeField]
-        [Min(1.01f)]
-        private float _costGrowthRate = 1.08f;
+        [Min(0.5f)]
+        private float _linearCostPerGamble = 3.5f;
+
+        [Tooltip("Gentle quadratic gold cost factor per completed gamble squared.")]
+        [SerializeField]
+        [Min(0f)]
+        private float _quadraticCostPerGamble = 0.035f;
+
+        [Header("Late-Wave Stat Gain Scaling")]
+        [Tooltip("Bonus multiplier added to gamble stat rolls per wave above Wave 1 (e.g. 0.03 = +3% per wave).")]
+        [SerializeField]
+        [Range(0f, 0.25f)]
+        private float _statGainWaveBonusPerWave = 0.03f;
 
         [Header("Access Rules")]
         [Tooltip("When true, gambling is only allowed during RunState.Intermission (intermission menu between waves).")]
@@ -116,9 +127,17 @@ namespace GoldAndGore.Gambling
         public float StatLossPenaltyMultiplier => Mathf.Max(0.05f, _statLossPenaltyMultiplier);
 
         public int StartingGambleCost => Mathf.Max(1, _startingGambleCost);
-        public float CostGrowthRate => Mathf.Max(1.01f, _costGrowthRate);
+        public float LinearCostPerGamble => Mathf.Max(0.5f, _linearCostPerGamble);
+        public float QuadraticCostPerGamble => Mathf.Max(0f, _quadraticCostPerGamble);
+        public float StatGainWaveBonusPerWave => Mathf.Max(0f, _statGainWaveBonusPerWave);
         public bool RequireIntermissionState => _requireIntermissionState;
         public IReadOnlyList<StatGambleRollRange> StatRollRanges => _statRollRanges;
+
+        public float GetWaveStatGainMultiplier(int waveNumber)
+        {
+            int safeWave = Mathf.Max(1, waveNumber);
+            return 1f + ((safeWave - 1) * StatGainWaveBonusPerWave);
+        }
 
         public float GetColourMultiplier(RouletteColour colour)
         {
@@ -146,7 +165,9 @@ namespace GoldAndGore.Gambling
 
             for (int i = 1; i <= safeCount; i++)
             {
-                double raw = StartingGambleCost * Math.Pow(CostGrowthRate, i);
+                double raw = StartingGambleCost
+                             + ((double)LinearCostPerGamble * i)
+                             + ((double)QuadraticCostPerGamble * i * i);
                 long rounded = (long)Math.Round(raw, MidpointRounding.AwayFromZero);
                 long strictlyHigher = Math.Max((long)currentCost + 1L, rounded);
                 if (strictlyHigher >= int.MaxValue)
@@ -209,7 +230,7 @@ namespace GoldAndGore.Gambling
                 case StatType.HealthRegeneration:
                     return new StatGambleRollRange(StatType.HealthRegeneration, StatModifierOperation.Flat, 0.25f, 0.80f);
                 case StatType.GoldMultiplier:
-                    return new StatGambleRollRange(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.03f, 0.08f);
+                    return new StatGambleRollRange(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.08f, 0.12f);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stat), stat, "Unknown StatType.");
             }

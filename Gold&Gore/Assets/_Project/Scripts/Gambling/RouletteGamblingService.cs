@@ -33,6 +33,7 @@ namespace GoldAndGore.Gambling
         private readonly IStatProvider _playerStats;
         private readonly IRandomSource _random;
         private readonly IRunStateProvider _runStateProvider;
+        private readonly Func<int> _waveNumberProvider;
         private readonly List<StatType> _eligibleStatsBuffer = new List<StatType>(AllStats.Length);
 
         private int _completedGamblesCount;
@@ -52,13 +53,15 @@ namespace GoldAndGore.Gambling
             IGoldWallet wallet,
             IStatProvider playerStats,
             IRandomSource random = null,
-            IRunStateProvider runStateProvider = null)
+            IRunStateProvider runStateProvider = null,
+            Func<int> waveNumberProvider = null)
         {
             _config = config != null ? config : GamblingConfig.CreateRuntimeDefault();
             _wallet = wallet ?? throw new ArgumentNullException(nameof(wallet));
             _playerStats = playerStats ?? throw new ArgumentNullException(nameof(playerStats));
             _random = random ?? new SystemRandomSource();
             _runStateProvider = runStateProvider;
+            _waveNumberProvider = waveNumberProvider;
         }
 
         public bool CanGamble(out GambleFailureReason failureReason)
@@ -100,7 +103,7 @@ namespace GoldAndGore.Gambling
         /// and applying the result so repeated clicks during a wheel spin animation are rejected until
         /// <see cref="CompleteCurrentResolution"/> is called.
         /// </summary>
-        public GambleResult TryGamble(RouletteColour chosenColour, bool waitForPresentation = false)
+        public GambleResult TryGamble(RouletteColour chosenColour, bool waitForPresentation = false, int? waveNumberOverride = null)
         {
             if (!CanGamble(out GambleFailureReason failureReason))
             {
@@ -163,7 +166,10 @@ namespace GoldAndGore.Gambling
             StatType selectedStat = _eligibleStatsBuffer[statIndex];
             StatGambleRollRange rollRange = _config.GetRollRange(selectedStat);
 
-            float baseRoll = _random.Range(rollRange.MinRollAmount, rollRange.MaxRollAmount);
+            int currentWave = waveNumberOverride ?? (_waveNumberProvider != null ? _waveNumberProvider() : 1);
+            float waveGainMultiplier = _config.GetWaveStatGainMultiplier(currentWave);
+
+            float baseRoll = _random.Range(rollRange.MinRollAmount, rollRange.MaxRollAmount) * waveGainMultiplier;
             float finalDelta = baseRoll * effectiveStatFactor;
 
             if (float.IsNaN(finalDelta) || float.IsInfinity(finalDelta))

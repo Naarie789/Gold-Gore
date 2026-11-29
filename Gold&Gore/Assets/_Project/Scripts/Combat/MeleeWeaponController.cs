@@ -68,6 +68,7 @@ namespace GoldAndGore.Combat
         private IDamageable _attackerDamageable;
         private IRunStateProvider _runStateProvider;
         private DamageCalculator _damageCalculator;
+        private WeaponInstance _equippedWeaponInstance;
 
         private MeleeAttackPhase _currentPhase = MeleeAttackPhase.Idle;
         private float _phaseTimer;
@@ -78,6 +79,7 @@ namespace GoldAndGore.Combat
         private bool _isInitialized;
 
         public WeaponDefinition EquippedWeapon => _equippedWeapon;
+        public WeaponInstance EquippedWeaponInstance => _equippedWeaponInstance;
         public MeleeAttackPhase CurrentPhase => _currentPhase;
         public bool IsAttacking =>
             _currentPhase == MeleeAttackPhase.Windup ||
@@ -179,6 +181,8 @@ namespace GoldAndGore.Combat
                 _equippedWeapon = WeaponDefinition.CreateRuntimeDefault();
             }
 
+            _equippedWeaponInstance = new WeaponInstance(_equippedWeapon, level: 1, acquiredWave: 1);
+
             if (_attackOrigin == null)
             {
                 _attackOrigin = transform;
@@ -206,12 +210,23 @@ namespace GoldAndGore.Combat
                 return;
             }
 
+            EquipWeapon(new WeaponInstance(newWeapon, level: 1, acquiredWave: 1));
+        }
+
+        public void EquipWeapon(WeaponInstance weaponInstance)
+        {
+            if (weaponInstance == null || weaponInstance.Definition == null)
+            {
+                return;
+            }
+
             if (_currentPhase != MeleeAttackPhase.Idle)
             {
                 CancelAttack();
             }
 
-            _equippedWeapon = newWeapon;
+            _equippedWeaponInstance = weaponInstance;
+            _equippedWeapon = weaponInstance.Definition;
         }
 
         public void SetAttackOrigin(Transform origin)
@@ -531,11 +546,15 @@ namespace GoldAndGore.Combat
 
             _hitsThisSwing[target] = existingHits + 1;
 
+            WeaponAttackModifier modifier = _equippedWeaponInstance != null
+                ? _equippedWeaponInstance.ToAttackModifier()
+                : _equippedWeapon.ToAttackModifier();
+
             DamageResult result = _damageCalculator.ResolveAttack(
                 attackerStats: _attackerStats,
                 target: target,
                 attackerHealth: _attackerDamageable,
-                weaponModifier: _equippedWeapon.ToAttackModifier(),
+                weaponModifier: modifier,
                 attackerSource: this);
 
             if (target is Component targetComponent && targetComponent != null)

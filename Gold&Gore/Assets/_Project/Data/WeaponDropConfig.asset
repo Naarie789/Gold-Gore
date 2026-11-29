@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ec59ab17e3d13f74ea5139621e9eaa39, type: 3}
+  m_Name: WeaponDropConfig
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Combat.WeaponDropConfig
+  _droppableWeapons:
+  - {fileID: 11400000, guid: ae26a2f4066f0ef409aee2c4ddbe0ab1, type: 2}
+  - {fileID: 11400000, guid: c9bab0bf12a3f4e46aba5b5acda16c2d, type: 2}
+  - {fileID: 11400000, guid: 7589e77757153714cad21ec2813d1321, type: 2}
+  - {fileID: 11400000, guid: be9197c98980a4a4f8ce8fad8b808c4e, type: 2}
+  - {fileID: 11400000, guid: 24e880dd9ded3fd49bb6b081e68a2b52, type: 2}
+  - {fileID: 11400000, guid: b1a7c6260b7d3c445a5809ab4b92737b, type: 2}
+  - {fileID: 11400000, guid: d8beae96b6382614fb5178a21134ebe8, type: 2}
+  - {fileID: 11400000, guid: 7565b640874ff1043b003c7b996e88cb, type: 2}
+  - {fileID: 11400000, guid: ddda691d7038c8446a1771c39ce89692, type: 2}
+  - {fileID: 11400000, guid: 8f2e41287d1422e41978dd6136a56859, type: 2}
+  - {fileID: 11400000, guid: a38a693c1ccbacf418317d54f2662a2e, type: 2}
+  - {fileID: 11400000, guid: bf119f2759e824140a8aa0ace0d40adc, type: 2}
+  - {fileID: 11400000, guid: 4d94990efc5cb8f46b0a9be9cccf8721, type: 2}
+  - {fileID: 11400000, guid: 4ab1560e5239ec04aaf1b52b5c6790f6, type: 2}
+  - {fileID: 11400000, guid: c881a3d4ddb7f214c8b26cfa140cb2e9, type: 2}
+  - {fileID: 11400000, guid: 95f097efb3e333b4a832fa6d213c798e, type: 2}
+  - {fileID: 11400000, guid: 824f2a22d934d1d41b0779cb849a9cb2, type: 2}
+  - {fileID: 11400000, guid: d3c827b2ceb6a2d4f9939d876f75c438, type: 2}
+  - {fileID: 11400000, guid: 796892dbcd8b8c34f8dea53fd9adc9e9, type: 2}
+  - {fileID: 11400000, guid: 40660391112ee9040a559727b9cd42a0, type: 2}
+  _baseMobDropChance: 0.015
+  _mobDropChancePerWave: 0.0035
+  _maxMobDropChance: 0.24
+  _eliteDropChanceBonus: 0.14
+  _bossDropChance: 0.8
+  _allUnlockedBonusGoldPerWave: 15
+  _commonWeight: 50
+  _uncommonWeight: 32
+  _rareWeight: 18
+  _epicWeight: 8
+  _legendaryWeight: 2.5

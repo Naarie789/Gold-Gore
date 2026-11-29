@@ -1,0 +1,34 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 39b8ec25e39853e4db4e5754803c6958, type: 3}
+  m_Name: Weapon_Mace_001
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Combat.WeaponDefinition
+  _displayName: Iron Skullcracker Mace
+  _rarity: 1
+  _description: A balanced medieval blade.
+  _icon: {fileID: 0}
+  _visualPrefab: {fileID: 9004060774577813335, guid: 5e9c4246294c2ce4ca210a5b0d0d0129, type: 3}
+  _bonusBaseDamage: 22
+  _damageMultiplier: 1.15
+  _bonusCriticalChance: 0.04
+  _bonusCriticalDamage: 0.2
+  _knockbackForce: 6.5
+  _maxHitsPerTargetPerSwing: 1
+  _windupDuration: 0.15
+  _activeDuration: 0.16
+  _recoveryDuration: 0.24
+  _useAnimationEvents: 0
+  _attackTriggerParameter: Attack
+  _hitboxShape: 0
+  _hitboxLocalOffset: {x: 0, y: 0, z: 1.3}
+  _hitboxBoxSize: {x: 1.25, y: 1.05, z: 1.5}
+  _hitboxSphereRadius: 0.9

@@ -1,0 +1,34 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 39b8ec25e39853e4db4e5754803c6958, type: 3}
+  m_Name: Weapon_Poleaxe_002
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Combat.WeaponDefinition
+  _displayName: Ironwood Poleaxe
+  _rarity: 2
+  _description: A balanced medieval blade.
+  _icon: {fileID: 0}
+  _visualPrefab: {fileID: 282226510698879836, guid: 397d62fa1d87eeb4086c9f486707ce0f, type: 3}
+  _bonusBaseDamage: 25
+  _damageMultiplier: 1.22
+  _bonusCriticalChance: 0.06
+  _bonusCriticalDamage: 0.3
+  _knockbackForce: 4.8
+  _maxHitsPerTargetPerSwing: 1
+  _windupDuration: 0.17
+  _activeDuration: 0.18
+  _recoveryDuration: 0.25
+  _useAnimationEvents: 0
+  _attackTriggerParameter: Attack
+  _hitboxShape: 0
+  _hitboxLocalOffset: {x: 0, y: 0, z: 1.9}
+  _hitboxBoxSize: {x: 1.4, y: 1.05, z: 2.3}
+  _hitboxSphereRadius: 0.9

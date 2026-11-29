@@ -22,7 +22,9 @@ MonoBehaviour:
   _consolationGainFractionOnLose: 0.25
   _statLossPenaltyMultiplier: 1
   _startingGambleCost: 10
-  _costGrowthRate: 1.08
+  _linearCostPerGamble: 3.5
+  _quadraticCostPerGamble: 0.035
+  _statGainWaveBonusPerWave: 0.03
   _requireIntermissionState: 1
   _statRollRanges:
   - Stat: 0
@@ -67,5 +69,5 @@ MonoBehaviour:
     MaxRollAmount: 0.8
   - Stat: 10
     Operation: 0
-    MinRollAmount: 0.03
-    MaxRollAmount: 0.08
+    MinRollAmount: 0.08
+    MaxRollAmount: 0.12

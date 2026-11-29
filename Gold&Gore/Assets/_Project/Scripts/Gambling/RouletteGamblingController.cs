@@ -56,7 +56,8 @@ namespace GoldAndGore.Gambling
             IRunStateProvider runStateProvider = null,
             IRandomSource randomSource = null,
             int startingGold = 0,
-            GamblingConfig configOverride = null)
+            GamblingConfig configOverride = null,
+            Func<int> waveNumberProvider = null)
         {
             UnsubscribeServiceEvents();
 
@@ -75,7 +76,8 @@ namespace GoldAndGore.Gambling
                 wallet: _wallet,
                 playerStats: playerStats ?? new RuntimeStatBlock(),
                 random: randomSource,
-                runStateProvider: runStateProvider ?? _runStateController);
+                runStateProvider: runStateProvider ?? _runStateController,
+                waveNumberProvider: waveNumberProvider);
 
             _gamblingService.GambleResolved += OnServiceGambleResolved;
             _gamblingService.GamblePresentationCompleted += OnServicePresentationCompleted;

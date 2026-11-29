@@ -8,6 +8,15 @@ namespace GoldAndGore.Combat
         Sphere = 1
     }
 
+    public enum WeaponRarity
+    {
+        Common = 0,
+        Uncommon = 1,
+        Rare = 2,
+        Epic = 3,
+        Legendary = 4
+    }
+
     /// <summary>
     /// Designer-configurable ScriptableObject definition for a melee weapon.
     /// Runtime attack state lives in <see cref="MeleeWeaponController"/> so this asset is never mutated at runtime.
@@ -18,6 +27,13 @@ namespace GoldAndGore.Combat
         [Header("Identity & Visuals")]
         [SerializeField]
         private string _displayName = "Longsword";
+
+        [SerializeField]
+        private WeaponRarity _rarity = WeaponRarity.Common;
+
+        [SerializeField]
+        [TextArea(1, 3)]
+        private string _description = "A balanced medieval blade.";
 
         [SerializeField]
         private Sprite _icon;
@@ -87,6 +103,8 @@ namespace GoldAndGore.Combat
         private float _hitboxSphereRadius = 0.9f;
 
         public string DisplayName => _displayName;
+        public WeaponRarity Rarity => _rarity;
+        public string Description => _description;
         public Sprite Icon => _icon;
         public GameObject VisualPrefab => _visualPrefab;
         public float BonusBaseDamage => _bonusBaseDamage;
@@ -121,16 +139,31 @@ namespace GoldAndGore.Combat
             float windupDuration = 0.12f,
             float activeDuration = 0.16f,
             float recoveryDuration = 0.22f,
-            int maxHitsPerTargetPerSwing = 1)
+            int maxHitsPerTargetPerSwing = 1,
+            WeaponRarity rarity = WeaponRarity.Common,
+            float damageMultiplier = 1f,
+            float bonusCriticalChance = 0f,
+            float bonusCriticalDamage = 0f,
+            float knockbackForce = 3f,
+            Vector3? hitboxLocalOffset = null,
+            Vector3? hitboxBoxSize = null,
+            string description = "A balanced medieval blade.")
         {
             var def = CreateInstance<WeaponDefinition>();
             def._displayName = displayName;
+            def._rarity = rarity;
+            def._description = description;
             def._bonusBaseDamage = Mathf.Max(0f, bonusBaseDamage);
-            def._damageMultiplier = 1f;
+            def._damageMultiplier = Mathf.Max(0.01f, damageMultiplier);
+            def._bonusCriticalChance = Mathf.Clamp01(bonusCriticalChance);
+            def._bonusCriticalDamage = Mathf.Max(0f, bonusCriticalDamage);
+            def._knockbackForce = Mathf.Max(0f, knockbackForce);
             def._windupDuration = Mathf.Max(0.01f, windupDuration);
             def._activeDuration = Mathf.Max(0.02f, activeDuration);
             def._recoveryDuration = Mathf.Max(0.01f, recoveryDuration);
             def._maxHitsPerTargetPerSwing = Mathf.Max(1, maxHitsPerTargetPerSwing);
+            if (hitboxLocalOffset.HasValue) def._hitboxLocalOffset = hitboxLocalOffset.Value;
+            if (hitboxBoxSize.HasValue) def._hitboxBoxSize = hitboxBoxSize.Value;
             return def;
         }
     }

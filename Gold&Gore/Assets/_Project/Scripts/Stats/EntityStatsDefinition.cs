@@ -98,7 +98,7 @@ namespace GoldAndGore.Stats
                 case StatType.HealthRegeneration:
                     return new StatDefinitionEntry(StatType.HealthRegeneration, baseValue: 1.5f, minValue: 0f, maxValue: 5000f);
                 case StatType.GoldMultiplier:
-                    return new StatDefinitionEntry(StatType.GoldMultiplier, baseValue: 1.0f, minValue: 0.1f, maxValue: 100f);
+                    return new StatDefinitionEntry(StatType.GoldMultiplier, baseValue: 1.10f, minValue: 0.1f, maxValue: 100f);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stat), stat, "Unknown StatType.");
             }

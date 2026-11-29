@@ -55,6 +55,6 @@ MonoBehaviour:
     MinValue: 0
     MaxValue: 5000
   - Stat: 10
-    BaseValue: 1
+    BaseValue: 1.1
     MinValue: 0.1
     MaxValue: 100

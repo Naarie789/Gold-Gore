@@ -1,0 +1,34 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 39b8ec25e39853e4db4e5754803c6958, type: 3}
+  m_Name: Weapon_Sword_002
+  m_EditorClassIdentifier: GoldAndGore.Runtime::GoldAndGore.Combat.WeaponDefinition
+  _displayName: Templar Arming Sword
+  _rarity: 1
+  _description: A balanced medieval blade.
+  _icon: {fileID: 0}
+  _visualPrefab: {fileID: 6034683725905117733, guid: 6d99246f707891c4fb86f597132cf406, type: 3}
+  _bonusBaseDamage: 20
+  _damageMultiplier: 1.08
+  _bonusCriticalChance: 0.07
+  _bonusCriticalDamage: 0.25
+  _knockbackForce: 3.2
+  _maxHitsPerTargetPerSwing: 1
+  _windupDuration: 0.1
+  _activeDuration: 0.15
+  _recoveryDuration: 0.18
+  _useAnimationEvents: 0
+  _attackTriggerParameter: Attack
+  _hitboxShape: 0
+  _hitboxLocalOffset: {x: 0, y: 0, z: 1.4}
+  _hitboxBoxSize: {x: 1.25, y: 1, z: 1.65}
+  _hitboxSphereRadius: 0.9

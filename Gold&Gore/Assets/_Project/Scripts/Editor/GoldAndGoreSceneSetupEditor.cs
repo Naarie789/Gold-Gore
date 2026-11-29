@@ -56,6 +56,9 @@ namespace GoldAndGore.Editor
 
             AssignPrivateReference(longswordWeapon, "_visualPrefab", longswordPrefab);
 
+            EnsureFolderExists($"{DataFolder}/Weapons");
+            WeaponDropConfig weaponDropConfig = CreateOrUpdateWeaponArsenalAndDropConfig();
+
             GamblingConfig gamblingConfig = CreateOrLoadAsset<GamblingConfig>(
                 $"{DataFolder}/GamblingConfig.asset",
                 () => GamblingConfig.CreateRuntimeDefault(requireIntermissionState: true));
@@ -137,7 +140,7 @@ namespace GoldAndGore.Editor
             AssetDatabase.SaveAssets();
 
             // 2. Build or update Arena geometry, Rio player, gambling table prop, and bootstrapper in the active scene
-            SetupSceneObjects(playerStats, longswordWeapon, gamblingConfig, waveConfig, peasantDef);
+            SetupSceneObjects(playerStats, longswordWeapon, gamblingConfig, waveConfig, peasantDef, weaponDropConfig);
 
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
             Debug.Log("[Gold & Gore] Arena scene and default ScriptableObject assets configured in Assets/_Project/Data.");
@@ -148,7 +151,8 @@ namespace GoldAndGore.Editor
             WeaponDefinition startingWeapon,
             GamblingConfig gamblingConfig,
             WaveProgressionConfig waveConfig,
-            EnemyDefinition fallbackEnemy)
+            EnemyDefinition fallbackEnemy,
+            WeaponDropConfig weaponDropConfig)
         {
             bool hasExistingMapEnvironment = GameObject.Find("Terrain") != null || GameObject.Find("Environments") != null;
             GameObject floor = GameObject.Find("Arena_Floor");
@@ -335,6 +339,7 @@ namespace GoldAndGore.Editor
             AssignPrivateReference(bootstrapper, "_gamblingConfig", gamblingConfig);
             AssignPrivateReference(bootstrapper, "_waveProgressionConfig", waveConfig);
             AssignPrivateReference(bootstrapper, "_fallbackEnemyDefinition", fallbackEnemy);
+            AssignPrivateReference(bootstrapper, "_weaponDropConfig", weaponDropConfig);
             AssignPrivateReference(bootstrapper, "_runStateController", runState);
             AssignPrivateReference(bootstrapper, "_playerActor", playerActor);
             AssignPrivateReference(bootstrapper, "_gamblingController", gamblingController);
@@ -489,6 +494,90 @@ namespace GoldAndGore.Editor
             string parent = folderPath.Substring(0, lastSlash);
             string name = folderPath.Substring(lastSlash + 1);
             AssetDatabase.CreateFolder(parent, name);
+        }
+
+        private static WeaponDropConfig CreateOrUpdateWeaponArsenalAndDropConfig()
+        {
+            const string prefabDir = "Assets/VertexModeler/LowpolyMedievalWeaponPack/Prefab";
+            const string weaponsDir = DataFolder + "/Weapons";
+
+            var specs = new[]
+            {
+                // Falchions: Fast, high-crit agile blades
+                ("Weapon_Falchion_001", "Militia Falchion", "Falchion.001.prefab", WeaponRarity.Common, 14f, 1.00f, 0.08f, 0.15f, 2.5f, 0.08f, 0.13f, 0.16f, 1, new Vector3(0f, 0f, 1.25f), new Vector3(1.15f, 1.0f, 1.45f)),
+                ("Weapon_Falchion_002", "Raider's Falchion", "Falchion.002.prefab", WeaponRarity.Uncommon, 18f, 1.08f, 0.12f, 0.25f, 2.8f, 0.08f, 0.13f, 0.15f, 1, new Vector3(0f, 0f, 1.30f), new Vector3(1.20f, 1.0f, 1.50f)),
+                ("Weapon_Falchion_003", "Butcher's Crescent", "Falchion.003.prefab", WeaponRarity.Rare, 22f, 1.15f, 0.16f, 0.35f, 3.0f, 0.07f, 0.13f, 0.15f, 1, new Vector3(0f, 0f, 1.35f), new Vector3(1.25f, 1.0f, 1.55f)),
+
+                // Arming Swords: Balanced duelist blades
+                ("Weapon_Sword_001", "Squire's Broadsword", "Sword.001.prefab", WeaponRarity.Common, 16f, 1.02f, 0.05f, 0.15f, 3.0f, 0.10f, 0.15f, 0.19f, 1, new Vector3(0f, 0f, 1.35f), new Vector3(1.20f, 1.0f, 1.60f)),
+                ("Weapon_Sword_002", "Templar Arming Sword", "Sword.002.prefab", WeaponRarity.Uncommon, 20f, 1.08f, 0.07f, 0.25f, 3.2f, 0.10f, 0.15f, 0.18f, 1, new Vector3(0f, 0f, 1.40f), new Vector3(1.25f, 1.0f, 1.65f)),
+                ("Weapon_Sword_003", "Duelist's Edge", "Sword.003.prefab", WeaponRarity.Rare, 23f, 1.14f, 0.11f, 0.35f, 3.2f, 0.09f, 0.14f, 0.17f, 1, new Vector3(0f, 0f, 1.42f), new Vector3(1.25f, 1.0f, 1.70f)),
+                ("Weapon_Sword_004", "Silverguard Blade", "Sword.004.prefab", WeaponRarity.Rare, 25f, 1.18f, 0.10f, 0.40f, 3.5f, 0.10f, 0.15f, 0.18f, 1, new Vector3(0f, 0f, 1.45f), new Vector3(1.30f, 1.0f, 1.75f)),
+                ("Weapon_Sword_005", "Crimson Baron Sword", "Sword.005.prefab", WeaponRarity.Epic, 29f, 1.24f, 0.14f, 0.50f, 3.8f, 0.09f, 0.15f, 0.17f, 1, new Vector3(0f, 0f, 1.48f), new Vector3(1.35f, 1.0f, 1.80f)),
+                ("Weapon_Sword_008", "Sovereign's Oath", "Sword.008.prefab", WeaponRarity.Legendary, 34f, 1.32f, 0.18f, 0.65f, 4.2f, 0.08f, 0.15f, 0.16f, 1, new Vector3(0f, 0f, 1.55f), new Vector3(1.40f, 1.05f, 1.90f)),
+
+                // Heavy Longsword
+                ("Weapon_LongSword_002", "Executioner's Greatsword", "LongSword.002.prefab", WeaponRarity.Epic, 32f, 1.30f, 0.08f, 0.45f, 4.8f, 0.15f, 0.18f, 0.24f, 1, new Vector3(0f, 0f, 1.65f), new Vector3(1.45f, 1.05f, 2.00f)),
+
+                // Mace & Langets: Crushing high-knockback weapons
+                ("Weapon_Mace_001", "Iron Skullcracker Mace", "Mace.001.prefab", WeaponRarity.Uncommon, 22f, 1.15f, 0.04f, 0.20f, 6.5f, 0.15f, 0.16f, 0.24f, 1, new Vector3(0f, 0f, 1.30f), new Vector3(1.25f, 1.05f, 1.50f)),
+                ("Weapon_Langets_001", "Breacher's War-Maul", "Langets.001.prefab", WeaponRarity.Rare, 28f, 1.24f, 0.06f, 0.35f, 7.2f, 0.17f, 0.17f, 0.26f, 1, new Vector3(0f, 0f, 1.50f), new Vector3(1.35f, 1.05f, 1.75f)),
+                ("Weapon_Langets_002", "Vanguard Shatterer", "Langets.002.prefab", WeaponRarity.Epic, 33f, 1.32f, 0.09f, 0.50f, 8.0f, 0.16f, 0.17f, 0.25f, 1, new Vector3(0f, 0f, 1.55f), new Vector3(1.40f, 1.05f, 1.85f)),
+
+                // Poleaxes: Extended reach heavy cleave weapons
+                ("Weapon_Poleaxe_001", "Watchman's Halberd", "Poleaxe.001.prefab", WeaponRarity.Uncommon, 21f, 1.14f, 0.04f, 0.20f, 4.5f, 0.17f, 0.18f, 0.26f, 1, new Vector3(0f, 0f, 1.85f), new Vector3(1.35f, 1.05f, 2.25f)),
+                ("Weapon_Poleaxe_002", "Ironwood Poleaxe", "Poleaxe.002.prefab", WeaponRarity.Rare, 25f, 1.22f, 0.06f, 0.30f, 4.8f, 0.17f, 0.18f, 0.25f, 1, new Vector3(0f, 0f, 1.90f), new Vector3(1.40f, 1.05f, 2.30f)),
+                ("Weapon_Poleaxe_003", "Knight-Reaver Glaive", "Poleaxe.003.prefab", WeaponRarity.Rare, 27f, 1.26f, 0.08f, 0.35f, 5.0f, 0.16f, 0.18f, 0.24f, 1, new Vector3(0f, 0f, 1.95f), new Vector3(1.45f, 1.05f, 2.35f)),
+                ("Weapon_Poleaxe_004", "Blood-Sworn Bec", "Poleaxe.004.prefab", WeaponRarity.Epic, 31f, 1.34f, 0.10f, 0.45f, 5.5f, 0.16f, 0.18f, 0.24f, 1, new Vector3(0f, 0f, 2.00f), new Vector3(1.50f, 1.10f, 2.45f)),
+                ("Weapon_Poleaxe_005", "Cathedral Executioner", "Poleaxe.005.prefab", WeaponRarity.Epic, 33f, 1.38f, 0.11f, 0.55f, 5.8f, 0.15f, 0.18f, 0.23f, 1, new Vector3(0f, 0f, 2.05f), new Vector3(1.50f, 1.10f, 2.50f)),
+                ("Weapon_Poleaxe_006", "Usurper's War-Scythe", "Poleaxe.006.prefab", WeaponRarity.Legendary, 36f, 1.46f, 0.14f, 0.65f, 6.2f, 0.14f, 0.18f, 0.22f, 1, new Vector3(0f, 0f, 2.15f), new Vector3(1.55f, 1.10f, 2.60f)),
+                ("Weapon_Poleaxe_007", "Godslayer Poleaxe", "Poleaxe.007.prefab", WeaponRarity.Legendary, 38f, 1.52f, 0.15f, 0.70f, 6.5f, 0.15f, 0.18f, 0.23f, 2, new Vector3(0f, 0f, 2.20f), new Vector3(1.60f, 1.10f, 2.70f))
+            };
+
+            var droppableList = new List<WeaponDefinition>(specs.Length);
+            for (int i = 0; i < specs.Length; i++)
+            {
+                var s = specs[i];
+                string assetPath = $"{weaponsDir}/{s.Item1}.asset";
+                WeaponDefinition def = CreateOrLoadAsset(
+                    assetPath,
+                    () => WeaponDefinition.CreateRuntimeDefault(
+                        displayName: s.Item2,
+                        bonusBaseDamage: s.Item5,
+                        windupDuration: s.Item10,
+                        activeDuration: s.Item11,
+                        recoveryDuration: s.Item12,
+                        maxHitsPerTargetPerSwing: s.Item13,
+                        rarity: s.Item4,
+                        damageMultiplier: s.Item6,
+                        bonusCriticalChance: s.Item7,
+                        bonusCriticalDamage: s.Item8,
+                        knockbackForce: s.Item9,
+                        hitboxLocalOffset: s.Item14,
+                        hitboxBoxSize: s.Item15));
+
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{prefabDir}/{s.Item3}");
+                AssignPrivateReference(def, "_visualPrefab", prefab);
+                droppableList.Add(def);
+            }
+
+            WeaponDropConfig dropConfig = CreateOrLoadAsset(
+                $"{DataFolder}/WeaponDropConfig.asset",
+                () => WeaponDropConfig.CreateRuntimeDefault(droppableList));
+
+            var so = new SerializedObject(dropConfig);
+            SerializedProperty listProp = so.FindProperty("_droppableWeapons");
+            if (listProp != null && listProp.isArray)
+            {
+                listProp.arraySize = droppableList.Count;
+                for (int i = 0; i < droppableList.Count; i++)
+                {
+                    listProp.GetArrayElementAtIndex(i).objectReferenceValue = droppableList[i];
+                }
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            return dropConfig;
         }
     }
 }

@@ -23,7 +23,7 @@ MonoBehaviour:
     MinValue: -100
     MaxValue: 10000
   - Stat: 2
-    BaseValue: 15
+    BaseValue: 20
     MinValue: 1
     MaxValue: 100000
   - Stat: 3

@@ -65,61 +65,61 @@ namespace GoldAndGore.Waves
         [Header("Enemy Count Scaling (Strictly Increasing Every Wave)")]
         [SerializeField]
         [Min(1)]
-        private int _waveOneEnemyCount = 5;
+        private int _waveOneEnemyCount = 3;
 
         [SerializeField]
-        [Min(1f)]
-        private float _linearEnemyGrowthPerWave = 1.6f;
+        [Min(0.5f)]
+        private float _linearEnemyGrowthPerWave = 1.0f;
 
         [SerializeField]
         [Min(0f)]
-        private float _quadraticEnemyGrowthFactor = 0.015f;
+        private float _quadraticEnemyGrowthFactor = 0f;
 
         [Header("Spawn Cadence & Arena Capacity")]
         [SerializeField]
         [Min(1)]
-        private int _maxSimultaneousAliveEnemies = 35;
+        private int _maxSimultaneousAliveEnemies = 25;
 
         [SerializeField]
         [Min(0.05f)]
-        private float _baseSpawnIntervalSeconds = 0.75f;
+        private float _baseSpawnIntervalSeconds = 0.55f;
 
         [SerializeField]
         [Min(0.05f)]
-        private float _minSpawnIntervalSeconds = 0.20f;
+        private float _minSpawnIntervalSeconds = 0.15f;
 
         [Header("Enemy Stat Scaling Across 100 Waves")]
         [SerializeField]
         [Min(0.01f)]
-        private float _healthLinearGrowthPerWave = 0.14f;
+        private float _healthLinearGrowthPerWave = 0.35f;
 
         [SerializeField]
         [Min(0f)]
-        private float _healthQuadraticGrowthPerWave = 0.0025f;
+        private float _healthQuadraticGrowthPerWave = 0.009f;
 
         [SerializeField]
         [Min(0.01f)]
-        private float _damageLinearGrowthPerWave = 0.09f;
+        private float _damageLinearGrowthPerWave = 0.16f;
 
         [SerializeField]
         [Min(0f)]
-        private float _damageQuadraticGrowthPerWave = 0.0012f;
+        private float _damageQuadraticGrowthPerWave = 0.0025f;
 
         [SerializeField]
         [Min(0.01f)]
-        private float _armorAddedPerWave = 0.75f;
+        private float _armorAddedPerWave = 1.75f;
 
         [SerializeField]
         [Range(0f, 1.5f)]
-        private float _maxMovementSpeedBonusAtWave100 = 0.45f;
+        private float _maxMovementSpeedBonusAtWave100 = 0.60f;
 
         [SerializeField]
         [Range(0f, 1.5f)]
-        private float _maxAttackSpeedBonusAtWave100 = 0.50f;
+        private float _maxAttackSpeedBonusAtWave100 = 0.65f;
 
         [SerializeField]
         [Min(0.01f)]
-        private float _goldRewardLinearGrowthPerWave = 0.08f;
+        private float _goldRewardLinearGrowthPerWave = 0.12f;
 
         [Header("Boss Schedule & Archetype Roster")]
         [SerializeField]

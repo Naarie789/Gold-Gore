@@ -102,11 +102,11 @@ namespace GoldAndGore.Tests.EditMode.Gambling
 
                 var service = new RouletteGamblingService(config, wallet, stats, rng);
 
-                // 1) Bet Red (+100%), roll pocket 5 (Red -> WIN!), choose stat index 2 (Damage, range [1.0, 2.4]), roll t=0.5 -> 1.7 base roll
-                // Expected delta = +1.7 * 1.0 = +1.7 Damage (15 -> 16.7)
+                // 1) Bet Red (+100%), roll pocket 5 (Red -> WIN!), choose stat index 2 (Damage, range [1.176, 2.744]), roll t=0.5 -> 1.96 base roll
+                // Expected delta = +1.96 * 1.0 = +1.96 Damage (20 -> 21.96)
                 rng.EnqueueInt(5);      // Pocket 5 = Red (WIN)
                 rng.EnqueueInt(2);      // Stat index 2 = Damage
-                rng.EnqueueFloat(0.5f); // Midpoint of Damage range [1.0, 2.4] = 1.7
+                rng.EnqueueFloat(0.5f); // Midpoint of Damage range [1.176, 2.744] = 1.96
 
                 int firstCost = service.NextGambleCost;
                 GambleResult redWin = service.TryGamble(RouletteColour.Red);
@@ -115,51 +115,51 @@ namespace GoldAndGore.Tests.EditMode.Gambling
                 Assert.IsTrue(redWin.IsWin);
                 Assert.AreEqual(firstCost, redWin.GoldSpent);
                 Assert.AreEqual(StatType.Damage, redWin.AffectedStat);
-                Assert.AreEqual(1.7f, redWin.BaseRolledStatAmount, 0.001f);
-                Assert.AreEqual(1.7f, redWin.FinalStatDelta, 0.001f);
-                Assert.AreEqual(16.7f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.AreEqual(1.96f, redWin.BaseRolledStatAmount, 0.001f);
+                Assert.AreEqual(1.96f, redWin.FinalStatDelta, 0.001f);
+                Assert.AreEqual(21.96f, stats.GetValue(StatType.Damage), 0.001f);
 
-                // 2) Bet Green (+500%), roll pocket 36 (Green -> JACKPOT WIN!), choose stat index 2 (Damage), roll t=0.5 -> 1.7 base roll
-                // Expected delta = +1.7 * 5.0 = +8.5 Damage (16.7 -> 25.2)
+                // 2) Bet Green (+500%), roll pocket 36 (Green -> JACKPOT WIN!), choose stat index 2 (Damage), roll t=0.5 -> 1.96 base roll
+                // Expected delta = +1.96 * 5.0 = +9.8 Damage (21.96 -> 31.76)
                 rng.EnqueueInt(36);     // Pocket 36 = Green (WIN)
                 rng.EnqueueInt(2);      // Stat index 2 = Damage
-                rng.EnqueueFloat(0.5f); // Base roll = 1.7
+                rng.EnqueueFloat(0.5f); // Base roll = 1.96
 
                 GambleResult greenWin = service.TryGamble(RouletteColour.Green);
                 Assert.IsTrue(greenWin.IsSuccess);
                 Assert.IsTrue(greenWin.IsWin);
-                Assert.AreEqual(8.5f, greenWin.FinalStatDelta, 0.001f);
-                Assert.AreEqual(25.2f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.AreEqual(9.8f, greenWin.FinalStatDelta, 0.001f);
+                Assert.AreEqual(31.76f, stats.GetValue(StatType.Damage), 0.001f);
 
                 // 3) Bet Red, roll pocket 20 (Black -> LOSS!), roll 0.50 on loss check (>= 0.10 -> 90% CONSOLATION +25% stat gain!)
-                // Choose stat index 2 (Damage), roll t=1.0 -> 2.4 base roll * 0.25 = +0.60 Damage (25.2 -> 25.8)
+                // Choose stat index 2 (Damage), roll t=1.0 -> 2.744 base roll * 0.25 = +0.686 Damage (31.76 -> 32.446)
                 rng.EnqueueInt(20);     // Pocket 20 = Black (LOSS)
                 rng.EnqueueFloat(0.50f); // Penalty roll 0.50 >= 0.10 -> Consolation +25%!
                 rng.EnqueueInt(2);      // Stat index 2 = Damage
-                rng.EnqueueFloat(1.0f); // Max of Damage range [1.0, 2.4] = 2.4
+                rng.EnqueueFloat(1.0f); // Max of Damage range [1.176, 2.744] = 2.744
 
                 GambleResult consolationLoss = service.TryGamble(RouletteColour.Red);
                 Assert.IsTrue(consolationLoss.IsSuccess);
                 Assert.IsFalse(consolationLoss.IsWin);
                 Assert.IsTrue(consolationLoss.IsConsolationGain);
                 Assert.IsFalse(consolationLoss.IsStatPenalty);
-                Assert.AreEqual(0.60f, consolationLoss.FinalStatDelta, 0.001f);
-                Assert.AreEqual(25.8f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.AreEqual(0.686f, consolationLoss.FinalStatDelta, 0.001f);
+                Assert.AreEqual(32.446f, stats.GetValue(StatType.Damage), 0.001f);
 
                 // 4) Bet Red, roll pocket 20 (Black -> LOSS!), roll 0.04 on loss check (< 0.10 -> 10% STAT PENALTY!)
-                // Choose stat index 2 (Damage), roll t=0.5 -> 1.7 base roll * -1.0 = -1.7 Damage (25.8 -> 24.1)
+                // Choose stat index 2 (Damage), roll t=0.5 -> 1.96 base roll * -1.0 = -1.96 Damage (32.446 -> 30.486)
                 rng.EnqueueInt(20);     // Pocket 20 = Black (LOSS)
                 rng.EnqueueFloat(0.04f); // Penalty roll 0.04 < 0.10 -> 10% Stat Loss Penalty!
                 rng.EnqueueInt(2);      // Stat index 2 = Damage
-                rng.EnqueueFloat(0.5f); // Base roll = 1.7
+                rng.EnqueueFloat(0.5f); // Base roll = 1.96
 
                 GambleResult penaltyLoss = service.TryGamble(RouletteColour.Red);
                 Assert.IsTrue(penaltyLoss.IsSuccess);
                 Assert.IsFalse(penaltyLoss.IsWin);
                 Assert.IsFalse(penaltyLoss.IsConsolationGain);
                 Assert.IsTrue(penaltyLoss.IsStatPenalty);
-                Assert.AreEqual(-1.7f, penaltyLoss.FinalStatDelta, 0.001f);
-                Assert.AreEqual(24.1f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.AreEqual(-1.96f, penaltyLoss.FinalStatDelta, 0.001f);
+                Assert.AreEqual(30.486f, stats.GetValue(StatType.Damage), 0.001f);
             }
             finally
             {

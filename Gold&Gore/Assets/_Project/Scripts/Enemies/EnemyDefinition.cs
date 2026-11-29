@@ -40,10 +40,10 @@ namespace GoldAndGore.Enemies
         [Header("Base Attributes (Wave 1)")]
         [SerializeField]
         [Min(1f)]
-        private float _baseHealth = 40f;
+        private float _baseHealth = 60f;
 
         [SerializeField]
-        private float _baseArmor = 5f;
+        private float _baseArmor = 10f;
 
         [SerializeField]
         [Min(1f)]
@@ -127,9 +127,9 @@ namespace GoldAndGore.Enemies
             string archetypeId = "peasant_basic",
             string displayName = "Mad Peasant",
             EnemyArchetypeCategory category = EnemyArchetypeCategory.Basic,
-            float baseHealth = 40f,
+            float baseHealth = 60f,
             float baseDamage = 8f,
-            float baseArmor = 5f,
+            float baseArmor = 10f,
             float baseMoveSpeed = 4.2f,
             int baseGoldReward = 10)
         {

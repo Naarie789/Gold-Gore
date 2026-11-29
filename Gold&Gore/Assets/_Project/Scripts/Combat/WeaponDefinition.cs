@@ -45,11 +45,11 @@ namespace GoldAndGore.Combat
         [Header("Combat Stats")]
         [SerializeField]
         [Min(0f)]
-        private float _bonusBaseDamage = 10f;
+        private float _bonusBaseDamage = 7f;
 
         [SerializeField]
         [Min(0.01f)]
-        private float _damageMultiplier = 1f;
+        private float _damageMultiplier = 0.7f;
 
         [SerializeField]
         [Range(0f, 1f)]
@@ -135,13 +135,13 @@ namespace GoldAndGore.Combat
 
         public static WeaponDefinition CreateRuntimeDefault(
             string displayName = "Longsword",
-            float bonusBaseDamage = 10f,
+            float bonusBaseDamage = 7f,
             float windupDuration = 0.12f,
             float activeDuration = 0.16f,
             float recoveryDuration = 0.22f,
             int maxHitsPerTargetPerSwing = 1,
             WeaponRarity rarity = WeaponRarity.Common,
-            float damageMultiplier = 1f,
+            float damageMultiplier = 0.7f,
             float bonusCriticalChance = 0f,
             float bonusCriticalDamage = 0f,
             float knockbackForce = 3f,

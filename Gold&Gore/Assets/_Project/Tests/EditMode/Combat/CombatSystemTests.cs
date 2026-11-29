@@ -27,7 +27,8 @@ namespace GoldAndGore.Tests.EditMode.Combat
         public void DamageCalculator_ResolvesArmorAndArmorPenetrationAndCriticalHitsDeterministically()
         {
             var attackerStats = new RuntimeStatBlock();
-            // Base Damage = 15. Add +5 -> 20.Weapon bonus = +10 -> 30 total base.
+            // Set Base Damage = 15, add +5 -> 20. Weapon bonus = +10 -> 30 total base.
+            attackerStats.SetBaseValue(StatType.Damage, 15f);
             attackerStats.AddModifier(new StatModifier(StatType.Damage, StatModifierOperation.Flat, 5f));
             // Crit Chance = 0.50, Crit Damage = 2.0x
             attackerStats.SetBaseValue(StatType.CriticalChance, 0.50f);

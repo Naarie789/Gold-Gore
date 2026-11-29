@@ -17,7 +17,7 @@ MonoBehaviour:
   _description: A balanced medieval blade.
   _icon: {fileID: 0}
   _visualPrefab: {fileID: 7311507267931744905, guid: 0fe8c4ad20ce8b946a61d68e14e204e0, type: 3}
-  _bonusBaseDamage: 32
+  _bonusBaseDamage: 20.8
   _damageMultiplier: 1.3
   _bonusCriticalChance: 0.08
   _bonusCriticalDamage: 0.45

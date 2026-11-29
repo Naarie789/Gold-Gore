@@ -10,11 +10,11 @@ namespace GoldAndGore.Combat
     /// </summary>
     public sealed class WeaponInstance
     {
-        public const float BaseDamageScalePerLevel = 0.06f;
-        public const float DamageMultiplierBonusPerLevel = 0.008f;
-        public const float CritChanceBonusPerLevel = 0.002f;
-        public const float CritDamageBonusPerLevel = 0.015f;
-        public const float KnockbackScalePerLevel = 0.02f;
+        public const float BaseDamageScalePerLevel = 0.04f;
+        public const float DamageMultiplierBonusPerLevel = 0.005f;
+        public const float CritChanceBonusPerLevel = 0.0014f;
+        public const float CritDamageBonusPerLevel = 0.01f;
+        public const float KnockbackScalePerLevel = 0.014f;
 
         public Guid InstanceId { get; }
         public WeaponDefinition Definition { get; }

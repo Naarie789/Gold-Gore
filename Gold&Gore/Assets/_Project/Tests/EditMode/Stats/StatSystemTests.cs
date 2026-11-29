@@ -17,7 +17,7 @@ namespace GoldAndGore.Tests.EditMode.Stats
 
             Assert.AreEqual(100f, stats.GetValue(StatType.Health), 0.001f);
             Assert.AreEqual(10f, stats.GetValue(StatType.Armor), 0.001f);
-            Assert.AreEqual(15f, stats.GetValue(StatType.Damage), 0.001f);
+            Assert.AreEqual(20f, stats.GetValue(StatType.Damage), 0.001f);
             Assert.AreEqual(0f, stats.GetValue(StatType.ArmorPenetration), 0.001f);
             Assert.AreEqual(1f, stats.GetValue(StatType.AttackSpeed), 0.001f);
             Assert.AreEqual(0.05f, stats.GetValue(StatType.CriticalChance), 0.001f);
@@ -31,10 +31,10 @@ namespace GoldAndGore.Tests.EditMode.Stats
         [Test]
         public void RuntimeStatBlock_EvaluatesModifiersInDeterministicOrder_FlatThenAdditivePercentThenMultiplicative()
         {
-            // Base Damage = 15
-            // +5 Flat -> 20
-            // +50% AdditivePercent (0.20 + 0.30) -> 20 * 1.5 = 30
-            // x2 Multiplicative -> 30 * 2 = 60
+            // Base Damage = 20
+            // +5 Flat -> 25
+            // +50% AdditivePercent (0.20 + 0.30) -> 25 * 1.5 = 37.5
+            // x2 Multiplicative -> 37.5 * 2 = 75
             var stats = new RuntimeStatBlock();
 
             stats.AddModifier(new StatModifier(StatType.Damage, StatModifierOperation.Multiplicative, 2f));
@@ -42,7 +42,7 @@ namespace GoldAndGore.Tests.EditMode.Stats
             stats.AddModifier(new StatModifier(StatType.Damage, StatModifierOperation.Flat, 5f));
             stats.AddModifier(new StatModifier(StatType.Damage, StatModifierOperation.AdditivePercent, 0.30f));
 
-            Assert.AreEqual(60f, stats.GetValue(StatType.Damage), 0.001f);
+            Assert.AreEqual(75f, stats.GetValue(StatType.Damage), 0.001f);
         }
 
         [Test]
@@ -127,7 +127,7 @@ namespace GoldAndGore.Tests.EditMode.Stats
                 var stats = new RuntimeStatBlock(def);
                 stats.AddModifier(new StatModifier(StatType.Damage, StatModifierOperation.Flat, -10f));
 
-                Assert.AreEqual(15f, stats.GetValue(StatType.Damage), 0.001f);
+                Assert.AreEqual(20f, stats.GetValue(StatType.Damage), 0.001f);
                 Assert.IsTrue(stats.IsAtMinCap(StatType.Damage));
             }
             finally

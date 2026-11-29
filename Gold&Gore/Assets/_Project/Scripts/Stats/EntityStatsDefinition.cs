@@ -82,7 +82,7 @@ namespace GoldAndGore.Stats
                 case StatType.Armor:
                     return new StatDefinitionEntry(StatType.Armor, baseValue: 10f, minValue: -100f, maxValue: 10000f);
                 case StatType.Damage:
-                    return new StatDefinitionEntry(StatType.Damage, baseValue: 15f, minValue: 1f, maxValue: 100000f);
+                    return new StatDefinitionEntry(StatType.Damage, baseValue: 20f, minValue: 1f, maxValue: 100000f);
                 case StatType.ArmorPenetration:
                     return new StatDefinitionEntry(StatType.ArmorPenetration, baseValue: 0f, minValue: 0f, maxValue: 1f);
                 case StatType.AttackSpeed:

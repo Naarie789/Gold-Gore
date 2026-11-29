@@ -212,25 +212,25 @@ namespace GoldAndGore.Gambling
                 case StatType.Health:
                     return new StatGambleRollRange(StatType.Health, StatModifierOperation.Flat, 4f, 9f);
                 case StatType.Armor:
-                    return new StatGambleRollRange(StatType.Armor, StatModifierOperation.Flat, 1f, 2.5f);
+                    return new StatGambleRollRange(StatType.Armor, StatModifierOperation.Flat, 1.176f, 2.94f);
                 case StatType.Damage:
-                    return new StatGambleRollRange(StatType.Damage, StatModifierOperation.Flat, 1f, 2.4f);
+                    return new StatGambleRollRange(StatType.Damage, StatModifierOperation.Flat, 1.176f, 2.744f);
                 case StatType.ArmorPenetration:
-                    return new StatGambleRollRange(StatType.ArmorPenetration, StatModifierOperation.Flat, 0.01f, 0.024f);
+                    return new StatGambleRollRange(StatType.ArmorPenetration, StatModifierOperation.Flat, 0.01176f, 0.02744f);
                 case StatType.AttackSpeed:
-                    return new StatGambleRollRange(StatType.AttackSpeed, StatModifierOperation.Flat, 0.025f, 0.06f);
+                    return new StatGambleRollRange(StatType.AttackSpeed, StatModifierOperation.Flat, 0.0294f, 0.07056f);
                 case StatType.CriticalChance:
-                    return new StatGambleRollRange(StatType.CriticalChance, StatModifierOperation.Flat, 0.01f, 0.024f);
+                    return new StatGambleRollRange(StatType.CriticalChance, StatModifierOperation.Flat, 0.01176f, 0.02744f);
                 case StatType.CriticalDamage:
-                    return new StatGambleRollRange(StatType.CriticalDamage, StatModifierOperation.Flat, 0.04f, 0.09f);
+                    return new StatGambleRollRange(StatType.CriticalDamage, StatModifierOperation.Flat, 0.04704f, 0.10584f);
                 case StatType.MovementSpeed:
-                    return new StatGambleRollRange(StatType.MovementSpeed, StatModifierOperation.Flat, 0.12f, 0.26f);
+                    return new StatGambleRollRange(StatType.MovementSpeed, StatModifierOperation.Flat, 0.1372f, 0.3136f);
                 case StatType.LifeSteal:
-                    return new StatGambleRollRange(StatType.LifeSteal, StatModifierOperation.Flat, 0.007f, 0.017f);
+                    return new StatGambleRollRange(StatType.LifeSteal, StatModifierOperation.Flat, 0.00784f, 0.0196f);
                 case StatType.HealthRegeneration:
-                    return new StatGambleRollRange(StatType.HealthRegeneration, StatModifierOperation.Flat, 0.25f, 0.80f);
+                    return new StatGambleRollRange(StatType.HealthRegeneration, StatModifierOperation.Flat, 0.294f, 0.9408f);
                 case StatType.GoldMultiplier:
-                    return new StatGambleRollRange(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.08f, 0.12f);
+                    return new StatGambleRollRange(StatType.GoldMultiplier, StatModifierOperation.Flat, 0.098f, 0.1372f);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stat), stat, "Unknown StatType.");
             }

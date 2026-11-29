@@ -17,20 +17,20 @@ MonoBehaviour:
   _completionDelaySeconds: 0.5
   _autoAdvanceFromIntermission: 0
   _autoIntermissionDurationSeconds: 15
-  _waveOneEnemyCount: 5
-  _linearEnemyGrowthPerWave: 1.6
-  _quadraticEnemyGrowthFactor: 0.015
-  _maxSimultaneousAliveEnemies: 35
-  _baseSpawnIntervalSeconds: 0.75
-  _minSpawnIntervalSeconds: 0.2
-  _healthLinearGrowthPerWave: 0.14
-  _healthQuadraticGrowthPerWave: 0.0025
-  _damageLinearGrowthPerWave: 0.09
-  _damageQuadraticGrowthPerWave: 0.0012
-  _armorAddedPerWave: 0.75
-  _maxMovementSpeedBonusAtWave100: 0.45
-  _maxAttackSpeedBonusAtWave100: 0.5
-  _goldRewardLinearGrowthPerWave: 0.08
+  _waveOneEnemyCount: 3
+  _linearEnemyGrowthPerWave: 1
+  _quadraticEnemyGrowthFactor: 0
+  _maxSimultaneousAliveEnemies: 25
+  _baseSpawnIntervalSeconds: 0.55
+  _minSpawnIntervalSeconds: 0.15
+  _healthLinearGrowthPerWave: 0.35
+  _healthQuadraticGrowthPerWave: 0.009
+  _damageLinearGrowthPerWave: 0.16
+  _damageQuadraticGrowthPerWave: 0.0025
+  _armorAddedPerWave: 1.75
+  _maxMovementSpeedBonusAtWave100: 0.6
+  _maxAttackSpeedBonusAtWave100: 0.65
+  _goldRewardLinearGrowthPerWave: 0.12
   _bossWaveInterval: 10
   _archetypeRoster:
   - EnemyDefinition: {fileID: 11400000, guid: 5abc54b59eac9614c975a0f44721d1b8, type: 2}

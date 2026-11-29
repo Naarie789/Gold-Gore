@@ -33,41 +33,41 @@ MonoBehaviour:
     MaxRollAmount: 9
   - Stat: 1
     Operation: 0
-    MinRollAmount: 1
-    MaxRollAmount: 2.5
+    MinRollAmount: 1.176
+    MaxRollAmount: 2.94
   - Stat: 2
     Operation: 0
-    MinRollAmount: 1
-    MaxRollAmount: 2.4
+    MinRollAmount: 1.176
+    MaxRollAmount: 2.744
   - Stat: 3
     Operation: 0
-    MinRollAmount: 0.01
-    MaxRollAmount: 0.024
+    MinRollAmount: 0.01176
+    MaxRollAmount: 0.02744
   - Stat: 4
     Operation: 0
-    MinRollAmount: 0.025
-    MaxRollAmount: 0.06
+    MinRollAmount: 0.0294
+    MaxRollAmount: 0.07056
   - Stat: 5
     Operation: 0
-    MinRollAmount: 0.01
-    MaxRollAmount: 0.024
+    MinRollAmount: 0.01176
+    MaxRollAmount: 0.02744
   - Stat: 6
     Operation: 0
-    MinRollAmount: 0.04
-    MaxRollAmount: 0.09
+    MinRollAmount: 0.04704
+    MaxRollAmount: 0.10584
   - Stat: 7
     Operation: 0
-    MinRollAmount: 0.12
-    MaxRollAmount: 0.26
+    MinRollAmount: 0.1372
+    MaxRollAmount: 0.3136
   - Stat: 8
     Operation: 0
-    MinRollAmount: 0.007
-    MaxRollAmount: 0.017
+    MinRollAmount: 0.00784
+    MaxRollAmount: 0.0196
   - Stat: 9
     Operation: 0
-    MinRollAmount: 0.25
-    MaxRollAmount: 0.8
+    MinRollAmount: 0.294
+    MaxRollAmount: 0.9408
   - Stat: 10
     Operation: 0
-    MinRollAmount: 0.08
-    MaxRollAmount: 0.12
+    MinRollAmount: 0.098
+    MaxRollAmount: 0.1372

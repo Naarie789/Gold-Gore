@@ -83,5 +83,18 @@ namespace GoldAndGore.Economy
                 GoldChanged?.Invoke(previous, _currentGold, _currentGold - previous);
             }
         }
+
+        public void RestoreState(int currentGold, int totalGoldEarned, int totalGoldSpent)
+        {
+            int previous = _currentGold;
+            _currentGold = Mathf.Max(0, currentGold);
+            _totalGoldEarned = Mathf.Max(_currentGold, totalGoldEarned);
+            _totalGoldSpent = Mathf.Max(0, totalGoldSpent);
+
+            if (previous != _currentGold)
+            {
+                GoldChanged?.Invoke(previous, _currentGold, _currentGold - previous);
+            }
+        }
     }
 }

@@ -23,6 +23,7 @@ namespace GoldAndGore.Editor
     {
         private const string DataFolder = "Assets/_Project/Data";
         private const string Slavica2022ScenePath = "Assets/EmaceArt/Slavic World Free/Scene/Slavica Free 2022 Version.unity";
+        private const string MainMenuScenePath = "Assets/Scenes/MainMenu.unity";
 
         [MenuItem("Gold & Gore/Open & Setup Slavica Free 2022 Arena")]
         public static void OpenAndSetupSlavica2022Arena()
@@ -32,6 +33,50 @@ namespace GoldAndGore.Editor
                 EditorSceneManager.OpenScene(Slavica2022ScenePath, OpenSceneMode.Single);
                 SetupArenaSceneAndAssets();
             }
+        }
+
+        [MenuItem("Gold & Gore/Create & Register MainMenu Scene (Multi-Scene)")]
+        public static void CreateAndRegisterMainMenuScene()
+        {
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            {
+                return;
+            }
+
+            EnsureFolderExists("Assets/Scenes");
+            UnityEngine.SceneManagement.Scene menuScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camGo = new GameObject("Main Camera");
+            Camera cam = camGo.AddComponent<Camera>();
+            cam.tag = "MainCamera";
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.08f, 0.04f, 0.04f, 1f);
+            camGo.AddComponent<AudioListener>();
+
+            var controllerGo = new GameObject("MainMenuSceneController");
+            MainMenuSceneController controller = controllerGo.AddComponent<MainMenuSceneController>();
+            InputActionAsset inputAsset = AssetDatabase.LoadAssetAtPath<InputActionAsset>("Assets/InputSystem_Actions.inputactions");
+            AssignPrivateReference(controller, "_inputActionsAsset", inputAsset);
+
+            EditorSceneManager.SaveScene(menuScene, MainMenuScenePath);
+
+            var buildScenes = new List<EditorBuildSettingsScene>
+            {
+                new EditorBuildSettingsScene(MainMenuScenePath, true),
+                new EditorBuildSettingsScene(Slavica2022ScenePath, true)
+            };
+
+            EditorBuildSettingsScene[] existing = EditorBuildSettings.scenes;
+            for (int i = 0; i < existing.Length; i++)
+            {
+                if (existing[i].path != MainMenuScenePath && existing[i].path != Slavica2022ScenePath)
+                {
+                    buildScenes.Add(existing[i]);
+                }
+            }
+
+            EditorBuildSettings.scenes = buildScenes.ToArray();
+            Debug.Log("[Gold & Gore] Created Assets/Scenes/MainMenu.unity and registered Multi-Scene Build Settings (MainMenu -> Slavica Free 2022 Version).");
         }
 
         [MenuItem("Gold & Gore/Setup Arena Scene & Default Data Assets")]

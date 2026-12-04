@@ -1,6 +1,8 @@
+using System;
 using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Presentation;
+using GoldAndGore.Settings;
 using GoldAndGore.Stats;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -58,9 +60,13 @@ namespace GoldAndGore.Player
         private InputAction _dashAction;
         private InputAction _sprintAction;
         private InputAction _jumpAction;
+        private InputAction _interactAction;
+        private InputAction _pauseAction;
         private bool _ownsRuntimeActionMap;
         private bool _ownsDedicatedParryAction;
         private bool _ownsDedicatedDashAction;
+        private bool _ownsDedicatedInteractAction;
+        private bool _ownsDedicatedPauseAction;
         private bool _isInitialized;
 
         public IStatProvider Stats => _stats;
@@ -68,6 +74,11 @@ namespace GoldAndGore.Player
         public PlayerMovementController Movement => _movement;
         public FirstPersonCameraController CameraController => _cameraController;
         public MeleeWeaponController WeaponController => _weaponController;
+        public InputActionAsset InputActionsAsset => _inputActionsAsset;
+        public InputActionMap PlayerActionMap => _playerActionMap;
+
+        public event Action InteractPressed;
+        public event Action PausePressed;
 
         private void Awake()
         {
@@ -104,6 +115,16 @@ namespace GoldAndGore.Player
                 return;
             }
 
+            if (_pauseAction != null && _pauseAction.WasPressedThisFrame())
+            {
+                PausePressed?.Invoke();
+            }
+
+            if (_interactAction != null && _interactAction.WasPressedThisFrame())
+            {
+                InteractPressed?.Invoke();
+            }
+
             float dt = Time.deltaTime;
             if (_runStateProvider == null || _runStateProvider.IsGameplayActive)
             {
@@ -132,6 +153,36 @@ namespace GoldAndGore.Player
             {
                 _weaponController.TryStartAttack();
             }
+        }
+
+        public string GetActionBindingDisplay(string actionName, string fallback)
+        {
+            InputAction action = _playerActionMap != null ? _playerActionMap.FindAction(actionName, throwIfNotFound: false) : null;
+            if (action == null)
+            {
+                return fallback;
+            }
+
+            for (int i = 0; i < action.bindings.Count; i++)
+            {
+                InputBinding b = action.bindings[i];
+                if (b.isComposite || b.isPartOfComposite)
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(b.groups) || b.groups.Contains("Keyboard"))
+                {
+                    string display = action.GetBindingDisplayString(i);
+                    if (!string.IsNullOrEmpty(display))
+                    {
+                        return display;
+                    }
+                }
+            }
+
+            string anyDisplay = action.GetBindingDisplayString();
+            return string.IsNullOrEmpty(anyDisplay) ? fallback : anyDisplay;
         }
 
         public void Initialize(
@@ -221,6 +272,11 @@ namespace GoldAndGore.Player
 
             if (_inputActionsAsset != null)
             {
+                if (Application.isPlaying)
+                {
+                    GameSettingsService.Shared.ApplyBindingOverridesTo(_inputActionsAsset);
+                }
+
                 _playerActionMap = _inputActionsAsset.FindActionMap("Player", throwIfNotFound: false);
                 _ownsRuntimeActionMap = false;
             }
@@ -238,8 +294,10 @@ namespace GoldAndGore.Player
             _dashAction = _playerActionMap.FindAction("Dash", throwIfNotFound: false);
             _sprintAction = _playerActionMap.FindAction("Sprint", throwIfNotFound: false);
             _jumpAction = _playerActionMap.FindAction("Jump", throwIfNotFound: false);
+            _interactAction = _playerActionMap.FindAction("Interact", throwIfNotFound: false);
+            _pauseAction = _playerActionMap.FindAction("Pause", throwIfNotFound: false);
 
-            // If the assigned InputActionAsset didn't define "Parry" or "Dash" yet, create dedicated actions so Right-Click/F and LeftAlt/Q always work
+            // If the assigned InputActionAsset didn't define "Parry", "Dash", "Interact", or "Pause" yet, create dedicated fallback actions
             if (_parryAction == null)
             {
                 _parryAction = new InputAction("Parry", InputActionType.Button);
@@ -252,10 +310,26 @@ namespace GoldAndGore.Player
             if (_dashAction == null)
             {
                 _dashAction = new InputAction("Dash", InputActionType.Button);
-                _dashAction.AddBinding("<Keyboard>/leftAlt");
                 _dashAction.AddBinding("<Keyboard>/q");
+                _dashAction.AddBinding("<Keyboard>/leftAlt");
                 _dashAction.AddBinding("<Gamepad>/buttonEast");
                 _ownsDedicatedDashAction = true;
+            }
+
+            if (_interactAction == null)
+            {
+                _interactAction = new InputAction("Interact", InputActionType.Button);
+                _interactAction.AddBinding("<Keyboard>/e");
+                _interactAction.AddBinding("<Gamepad>/buttonNorth");
+                _ownsDedicatedInteractAction = true;
+            }
+
+            if (_pauseAction == null)
+            {
+                _pauseAction = new InputAction("Pause", InputActionType.Button);
+                _pauseAction.AddBinding("<Keyboard>/escape");
+                _pauseAction.AddBinding("<Gamepad>/start");
+                _ownsDedicatedPauseAction = true;
             }
 
             if (isActiveAndEnabled)
@@ -310,6 +384,8 @@ namespace GoldAndGore.Player
             _playerActionMap?.Enable();
             if (_ownsDedicatedParryAction) _parryAction?.Enable();
             if (_ownsDedicatedDashAction) _dashAction?.Enable();
+            if (_ownsDedicatedInteractAction) _interactAction?.Enable();
+            if (_ownsDedicatedPauseAction) _pauseAction?.Enable();
         }
 
         private void DisableInputActions()
@@ -317,6 +393,8 @@ namespace GoldAndGore.Player
             _playerActionMap?.Disable();
             if (_ownsDedicatedParryAction) _parryAction?.Disable();
             if (_ownsDedicatedDashAction) _dashAction?.Disable();
+            if (_ownsDedicatedInteractAction) _interactAction?.Disable();
+            if (_ownsDedicatedPauseAction) _pauseAction?.Disable();
         }
 
         private void DisposeCustomActions()
@@ -333,6 +411,20 @@ namespace GoldAndGore.Player
                 _dashAction.Dispose();
                 _dashAction = null;
                 _ownsDedicatedDashAction = false;
+            }
+
+            if (_ownsDedicatedInteractAction && _interactAction != null)
+            {
+                _interactAction.Dispose();
+                _interactAction = null;
+                _ownsDedicatedInteractAction = false;
+            }
+
+            if (_ownsDedicatedPauseAction && _pauseAction != null)
+            {
+                _pauseAction.Dispose();
+                _pauseAction = null;
+                _ownsDedicatedPauseAction = false;
             }
 
             if (_ownsRuntimeActionMap && _playerActionMap != null)

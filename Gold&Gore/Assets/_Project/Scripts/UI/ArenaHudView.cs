@@ -85,6 +85,25 @@ namespace GoldAndGore.UI
         [SerializeField]
         private Text _statsSheetText;
 
+        [Header("Combat Ability & Interaction Readouts")]
+        [SerializeField]
+        private Text _equippedWeaponText;
+
+        [SerializeField]
+        private Text _abilityStatusText;
+
+        [SerializeField]
+        private Text _controlsHintText;
+
+        [SerializeField]
+        private GameObject _interactPromptRoot;
+
+        [SerializeField]
+        private Text _interactPromptText;
+
+        [SerializeField]
+        private GameObject _combatHudGroupRoot;
+
         private readonly StringBuilder _statsBuilder = new StringBuilder(640);
         private readonly List<EnemyActor> _activeBosses = new List<EnemyActor>(4);
 
@@ -95,6 +114,8 @@ namespace GoldAndGore.UI
         private IRunStateProvider _runStateProvider;
         private RouletteGamblingController _gamblingController;
         private MeleeWeaponController _playerWeaponController;
+        private GoldAndGore.Player.PlayerMovementController _playerMovementController;
+        private GoldAndGore.Player.PlayerActor _playerActor;
 
         private float _currentDamageFlashAlpha;
         private float _lowHealthPulsePhase;
@@ -173,7 +194,14 @@ namespace GoldAndGore.UI
             Text announcementTitleText = null,
             Text announcementSubtitleText = null,
             MeleeWeaponController playerWeaponController = null,
-            Image crosshairImage = null)
+            Image crosshairImage = null,
+            Text equippedWeaponText = null,
+            Text abilityStatusText = null,
+            Text controlsHintText = null,
+            GameObject interactPromptRoot = null,
+            Text interactPromptText = null,
+            GameObject combatHudGroupRoot = null,
+            GoldAndGore.Player.PlayerActor playerActor = null)
         {
             UnsubscribeAll();
 
@@ -193,6 +221,15 @@ namespace GoldAndGore.UI
             if (announcementPanelRoot != null) _announcementPanelRoot = announcementPanelRoot;
             if (announcementTitleText != null) _announcementTitleText = announcementTitleText;
             if (announcementSubtitleText != null) _announcementSubtitleText = announcementSubtitleText;
+            if (equippedWeaponText != null) _equippedWeaponText = equippedWeaponText;
+            if (abilityStatusText != null) _abilityStatusText = abilityStatusText;
+            if (controlsHintText != null) _controlsHintText = controlsHintText;
+            if (interactPromptRoot != null) _interactPromptRoot = interactPromptRoot;
+            if (interactPromptText != null) _interactPromptText = interactPromptText;
+            if (combatHudGroupRoot != null) _combatHudGroupRoot = combatHudGroupRoot;
+
+            _playerActor = playerActor;
+            _playerMovementController = playerActor != null ? playerActor.Movement : null;
 
             if (_statsPanelRoot == null && _statsSheetText != null && _statsSheetText.transform.parent != null)
             {
@@ -270,6 +307,45 @@ namespace GoldAndGore.UI
             RefreshWaveInfo();
             RefreshBossHealthBar();
             RefreshStatsSheet();
+            RefreshControlsAndWeaponReadout();
+        }
+
+        public void SetInteractPrompt(string title, string actionLabel, bool visible)
+        {
+            if (_interactPromptRoot != null)
+            {
+                _interactPromptRoot.SetActive(visible);
+            }
+
+            if (_interactPromptText != null && visible)
+            {
+                string interactKey = _playerActor != null ? _playerActor.GetActionBindingDisplay("Interact", "E") : "E";
+                _interactPromptText.text = $"<color=#F0C858><b>[{interactKey}]</b></color> {actionLabel}\n<size=15><color=#C8B89A>{title}</color></size>";
+            }
+        }
+
+        public void RefreshControlsAndWeaponReadout()
+        {
+            if (_equippedWeaponText != null && _playerWeaponController != null)
+            {
+                WeaponInstance inst = _playerWeaponController.EquippedWeaponInstance;
+                if (inst != null)
+                {
+                    string hex = IntermissionArmoryView.GetRarityHex(inst.Rarity);
+                    _equippedWeaponText.text = $"<color={hex}><b>Lv.{inst.Level} {inst.DisplayName.ToUpperInvariant()}</b></color>";
+                }
+            }
+
+            if (_controlsHintText != null)
+            {
+                string atk = _playerActor != null ? _playerActor.GetActionBindingDisplay("Attack", "LMB") : "LMB";
+                string pry = _playerActor != null ? _playerActor.GetActionBindingDisplay("Parry", "RMB") : "RMB";
+                string dsh = _playerActor != null ? _playerActor.GetActionBindingDisplay("Dash", "Q") : "Q";
+                string spr = _playerActor != null ? _playerActor.GetActionBindingDisplay("Sprint", "Shift") : "Shift";
+                _controlsHintText.text =
+                    $"<color=#E8BE54><b>{atk}</b></color>: Slash   |   <color=#E8BE54><b>{pry}</b></color>: Parry\n" +
+                    $"<color=#E8BE54><b>{dsh}</b></color>: Dash   |   <color=#E8BE54><b>{spr}</b></color>: Sprint";
+            }
         }
 
         /// <summary>
@@ -352,11 +428,20 @@ namespace GoldAndGore.UI
             if (_damageFilterImage != null)
             {
                 Color c = _damageFilterImage.color;
-                c.r = 0.76f;
-                c.g = 0.04f;
-                c.b = 0.04f;
+                c.r = 0.72f;
+                c.g = 0.05f;
+                c.b = 0.05f;
                 c.a = _currentDamageFilterAlpha;
                 _damageFilterImage.color = c;
+            }
+
+            if (_abilityStatusText != null && (_runStateProvider == null || _runStateProvider.IsGameplayActive))
+            {
+                float parryCd = _playerWeaponController != null ? _playerWeaponController.ParryCooldownRemaining : 0f;
+                float dashCd = _playerMovementController != null ? _playerMovementController.DashCooldownRemaining : 0f;
+                string parryStr = parryCd <= 0.01f ? "<color=#E8BE54><b>PARRY READY</b></color>" : $"<color=#A08E78>PARRY {parryCd:F1}s</color>";
+                string dashStr = dashCd <= 0.01f ? "<color=#E8BE54><b>DASH READY</b></color>" : $"<color=#A08E78>DASH {dashCd:F1}s</color>";
+                _abilityStatusText.text = $"{parryStr}   |   {dashStr}";
             }
 
             if (_hitMarkerTimer > 0f && deltaTime > 0f)
@@ -538,18 +623,18 @@ namespace GoldAndGore.UI
             {
                 GameAudioPresenter.Instance?.PlayBossWaveHorn();
                 ShowAnnouncement(
-                    $"⚔ BOSS WAVE {waveNumber} ⚔",
-                    "A powerful Boss leads the horde into the arena!",
-                    new Color(1f, 0.28f, 0.22f, 1f),
-                    durationSeconds: 3.4f);
+                    $"☠ BLOOD BOSS WAVE {waveNumber} ☠",
+                    "THE USURPER'S EXECUTIONERS MARCH — SPILL ROYAL BLOOD!",
+                    new Color(0.95f, 0.22f, 0.16f, 1f),
+                    durationSeconds: 3.6f);
             }
             else
             {
                 ShowAnnouncement(
-                    $"WAVE {waveNumber}",
-                    $"Survive the Assault ({totalScheduled} Enemies)",
-                    new Color(1f, 0.85f, 0.32f, 1f),
-                    durationSeconds: 2.2f);
+                    $"⚔ WAVE {waveNumber} — BLOOD RISES ⚔",
+                    $"SLAUGHTER ALL {totalScheduled} CHALLENGERS FOR GOLD & GORE",
+                    new Color(0.92f, 0.20f, 0.16f, 1f),
+                    durationSeconds: 2.5f);
             }
         }
 
@@ -698,6 +783,17 @@ namespace GoldAndGore.UI
 
         private void UpdateStatsPanelVisibility(RunState state)
         {
+            bool showCombatHud = state == RunState.Playing || state == RunState.Intermission || state == RunState.Paused;
+            if (_combatHudGroupRoot != null)
+            {
+                _combatHudGroupRoot.SetActive(showCombatHud);
+            }
+
+            if (_crosshairImage != null)
+            {
+                _crosshairImage.gameObject.SetActive(state == RunState.Playing);
+            }
+
             bool showStats = state == RunState.Intermission;
             if (_statsPanelRoot != null)
             {
@@ -736,8 +832,8 @@ namespace GoldAndGore.UI
             }
 
             _statsBuilder.Clear();
-            _statsBuilder.AppendLine("<b><size=26>PLAYER ATTRIBUTES</size></b>");
-            _statsBuilder.AppendLine();
+            _statsBuilder.AppendLine("<color=#F0C858><b><size=25>CHALLENGER LEDGER</size></b></color>");
+            _statsBuilder.AppendLine("<color=#8C6C38>────────────────────</color>");
 
             AppendStatLine(StatType.Health, "Max Health", $"{_playerStats.GetValue(StatType.Health):F1}", isPercent: false);
             AppendStatLine(StatType.Armor, "Armor", $"{_playerStats.GetValue(StatType.Armor):F1}", isPercent: false);
@@ -760,7 +856,7 @@ namespace GoldAndGore.UI
             if (isHighlighted)
             {
                 bool isPositive = _highlightedStatDelta >= 0f;
-                string colorHex = isPositive ? "#44FF66" : "#FF5555";
+                string colorHex = isPositive ? "#7AD45C" : "#D63832";
                 string sign = isPositive ? "+" : string.Empty;
                 string arrow = isPositive ? "▲" : "▼";
                 string deltaText = isPercent

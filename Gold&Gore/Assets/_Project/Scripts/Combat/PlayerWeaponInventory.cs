@@ -137,5 +137,31 @@ namespace GoldAndGore.Combat
                 _equippedWeapon = null;
             }
         }
+
+        public void RestoreInventory(IReadOnlyList<WeaponInstance> weapons, int equippedIndex)
+        {
+            _ownedWeapons.Clear();
+            if (weapons != null)
+            {
+                for (int i = 0; i < weapons.Count; i++)
+                {
+                    if (weapons[i] != null && weapons[i].Definition != null)
+                    {
+                        _ownedWeapons.Add(weapons[i]);
+                    }
+                }
+            }
+
+            if (_ownedWeapons.Count == 0)
+            {
+                ResetToStarter(_starterWeaponDefinition);
+                return;
+            }
+
+            int safeIndex = equippedIndex >= 0 && equippedIndex < _ownedWeapons.Count ? equippedIndex : 0;
+            _equippedWeapon = _ownedWeapons[safeIndex];
+            _weaponController?.EquipWeapon(_equippedWeapon);
+            WeaponEquipped?.Invoke(_equippedWeapon);
+        }
     }
 }

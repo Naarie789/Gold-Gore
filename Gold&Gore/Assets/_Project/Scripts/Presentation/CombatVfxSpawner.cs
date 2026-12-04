@@ -80,6 +80,76 @@ namespace GoldAndGore.Presentation
                 coneAngle: 55f);
         }
 
+        public static void SpawnGoldCoinBurstVfx(Vector3 worldPosition)
+        {
+            if (!Application.isPlaying)
+            {
+                return;
+            }
+
+            CreateBurstParticles(
+                name: "VFX_GoldCoins",
+                position: worldPosition + (Vector3.up * 1.1f),
+                direction: Vector3.up,
+                startColorMin: new Color(0.92f, 0.68f, 0.14f, 1f),
+                startColorMax: new Color(1f, 0.90f, 0.42f, 1f),
+                particleCount: 16,
+                minSpeed: 2.8f,
+                maxSpeed: 6.2f,
+                minSize: 0.07f,
+                maxSize: 0.13f,
+                lifetime: 0.72f,
+                gravityModifier: 1.6f,
+                coneAngle: 42f);
+        }
+
+        public static void SpawnWeaponDropBeaconVfx(Vector3 worldPosition, Color rarityColor)
+        {
+            if (!Application.isPlaying)
+            {
+                return;
+            }
+
+            CreateBurstParticles(
+                name: "VFX_WeaponDropBeacon",
+                position: worldPosition + (Vector3.up * 0.4f),
+                direction: Vector3.up,
+                startColorMin: rarityColor,
+                startColorMax: Color.Lerp(rarityColor, new Color(1f, 0.94f, 0.68f, 1f), 0.5f),
+                particleCount: 28,
+                minSpeed: 3.2f,
+                maxSpeed: 7.4f,
+                minSize: 0.08f,
+                maxSize: 0.16f,
+                lifetime: 1.1f,
+                gravityModifier: -0.25f,
+                coneAngle: 18f);
+        }
+
+        public static void SpawnDashWindVfx(Vector3 worldPosition, Vector3 dashDirection)
+        {
+            if (!Application.isPlaying)
+            {
+                return;
+            }
+
+            Vector3 trailDir = dashDirection.sqrMagnitude > 0.01f ? -dashDirection.normalized : Vector3.back;
+            CreateBurstParticles(
+                name: "VFX_DashWind",
+                position: worldPosition + (Vector3.up * 0.45f),
+                direction: trailDir,
+                startColorMin: new Color(0.76f, 0.70f, 0.58f, 0.65f),
+                startColorMax: new Color(0.92f, 0.86f, 0.74f, 0.45f),
+                particleCount: 14,
+                minSpeed: 2.4f,
+                maxSpeed: 5.2f,
+                minSize: 0.09f,
+                maxSize: 0.22f,
+                lifetime: 0.35f,
+                gravityModifier: 0.15f,
+                coneAngle: 35f);
+        }
+
         private static void CreateBurstParticles(
             string name,
             Vector3 position,

@@ -257,6 +257,13 @@ namespace GoldAndGore.Gambling
             _lastResult = default;
         }
 
+        public void RestoreCompletedGambles(int completedGamblesCount)
+        {
+            _completedGamblesCount = Mathf.Max(0, completedGamblesCount);
+            _isResolving = false;
+            _lastResult = default;
+        }
+
         private bool HasAnyEligibleStat(bool isPositiveGain)
         {
             for (int i = 0; i < AllStats.Length; i++)

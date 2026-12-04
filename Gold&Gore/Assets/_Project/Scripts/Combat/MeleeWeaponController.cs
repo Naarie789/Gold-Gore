@@ -93,6 +93,7 @@ namespace GoldAndGore.Combat
 
         public bool IsParryWindowActive => _currentPhase == MeleeAttackPhase.ParryActive;
         public float ParryCooldownRemaining => _parryCooldownTimer;
+        public float ParryCooldownDuration => Mathf.Max(0.1f, _parryCooldownDuration);
         public float ParryStunDurationSeconds => Mathf.Max(0.2f, _parryStunDurationSeconds);
 
         /// <summary>
@@ -566,9 +567,13 @@ namespace GoldAndGore.Combat
                     hitPos + (Vector3.up * 0.45f),
                     result.ActualDamageDealt,
                     result.IsCritical);
+                GameAudioPresenter.Instance?.PlayMeleeHitAt(hitPos, result.IsCritical);
+            }
+            else
+            {
+                GameAudioPresenter.Instance?.PlayMeleeHit(result.IsCritical);
             }
 
-            GameAudioPresenter.Instance?.PlayMeleeHit(result.IsCritical);
             TargetHit?.Invoke(target, result);
             return true;
         }

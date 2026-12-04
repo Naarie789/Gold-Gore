@@ -247,6 +247,43 @@ namespace GoldAndGore.Stats
             }
         }
 
+        public List<StatModifier> ExportPermanentModifiers()
+        {
+            var exported = new List<StatModifier>();
+            foreach (KeyValuePair<StatType, List<StatModifier>> pair in _modifiers)
+            {
+                List<StatModifier> list = pair.Value;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    StatModifier mod = list[i];
+                    if (mod != null && !mod.IsTemporary && !mod.IsExpired)
+                    {
+                        exported.Add(mod);
+                    }
+                }
+            }
+
+            return exported;
+        }
+
+        public void RestorePermanentModifiers(IReadOnlyList<StatModifier> modifiers)
+        {
+            ClearModifiers();
+            if (modifiers == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < modifiers.Count; i++)
+            {
+                StatModifier mod = modifiers[i];
+                if (mod != null && !mod.IsTemporary)
+                {
+                    AddModifier(mod);
+                }
+            }
+        }
+
         public void Tick(float deltaTime)
         {
             if (deltaTime <= 0f)

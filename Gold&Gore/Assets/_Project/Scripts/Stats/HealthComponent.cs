@@ -106,6 +106,22 @@ namespace GoldAndGore.Stats
             HealthChanged?.Invoke(_currentHealth, _maxHealth);
         }
 
+        /// <summary>
+        /// Restores health silently from a saved run snapshot without triggering damage or heal feedback events.
+        /// </summary>
+        public void SetHealthForLoad(float currentHealth)
+        {
+            if (!_isInitialized)
+            {
+                Awake();
+            }
+
+            _maxHealth = _statProvider != null ? Mathf.Max(1f, _statProvider.GetValue(StatType.Health)) : Mathf.Max(1f, _maxHealth);
+            _currentHealth = Mathf.Clamp(currentHealth, 1f, _maxHealth);
+            _isDead = false;
+            HealthChanged?.Invoke(_currentHealth, _maxHealth);
+        }
+
         public float ApplyDamage(float amount, object source = null)
         {
             if (!_isInitialized)

@@ -10,6 +10,8 @@ namespace GoldAndGore.Core
         Intermission = 2,
         Paused = 3,
         GameOver = 4,
-        Victory = 5
+        Victory = 5,
+        MainMenu = 6,
+        IntroCinematic = 7
     }
 }

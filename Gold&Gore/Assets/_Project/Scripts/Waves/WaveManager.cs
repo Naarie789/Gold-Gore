@@ -160,6 +160,35 @@ namespace GoldAndGore.Waves
             return StartWave(_currentWaveNumber + 1);
         }
 
+        /// <summary>
+        /// Restores the wave manager directly into the Intermission checkpoint following <paramref name="clearedWaveNumber"/>,
+        /// allowing a loaded save to immediately gamble, visit the armory, or launch the next wave.
+        /// </summary>
+        public bool RestoreToIntermissionAfterWave(int clearedWaveNumber)
+        {
+            if (!_isInitialized)
+            {
+                return false;
+            }
+
+            int safeWave = Mathf.Clamp(clearedWaveNumber, 1, Mathf.Max(1, TotalWaves - 1));
+            DespawnAllActiveEnemies();
+            _pendingSpawns.Clear();
+            _waveGenerationId++;
+            _currentWaveNumber = safeWave;
+            _currentWaveScaling = _config.GetScalingForWave(safeWave);
+            _currentSpawnInterval = _config.GetSpawnIntervalForWave(safeWave);
+            _totalWaveEnemiesScheduled = 0;
+            _killedThisWaveCount = 0;
+            _stateTimer = 0f;
+            _spawnTimer = 0f;
+
+            SetWaveState(WaveProgressionState.Intermission);
+            _runStateController?.ResetRun(RunState.Intermission);
+            IntermissionStarted?.Invoke(_currentWaveNumber);
+            return true;
+        }
+
         public bool StartWave(int waveNumber)
         {
             if (!_isInitialized)

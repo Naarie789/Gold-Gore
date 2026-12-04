@@ -124,6 +124,22 @@ namespace GoldAndGore.Enemies
 
             _inactiveByArchetype.Clear();
             _allPooledInstances.Clear();
+
+            foreach (KeyValuePair<Texture2D, Material> pair in _texturedMaterialsCache)
+            {
+                if (pair.Value != null)
+                {
+                    if (Application.isPlaying)
+                    {
+                        Object.Destroy(pair.Value);
+                    }
+                    else
+                    {
+                        Object.DestroyImmediate(pair.Value);
+                    }
+                }
+            }
+            _texturedMaterialsCache.Clear();
         }
 
         private EnemyActor CreateNewInstance(EnemyDefinition definition, Vector3 position, Quaternion uprightRotation)

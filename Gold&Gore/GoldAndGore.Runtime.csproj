@@ -53,10 +53,14 @@
     <Analyzer Include="C:\Program Files\Unity\Hub\Editor\6000.6.0f1\Editor\Data\BCLExtensions\TargetingPacks\netstandard2.1\analyzers\dotnet\roslyn4.0\cs\System.Text.Json.SourceGeneration.dll" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Assets\_Project\Scripts\Presentation\FloatingDamageNumberSpawner.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\PlayerMovementController.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\GamblingConfig.cs" />
+    <Compile Include="Assets\_Project\Scripts\Combat\WeaponDropConfig.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\IntermissionArmoryView.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\RunEndOverlayView.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\IRandomSource.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\ArenaUiFactory.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\ArenaHudView.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyWaveScaling.cs" />
     <Compile Include="Assets\_Project\Scripts\Economy\IGoldWallet.cs" />
@@ -66,17 +70,28 @@
     <Compile Include="Assets\_Project\Scripts\Stats\StatModifier.cs" />
     <Compile Include="Assets\_Project\Scripts\Waves\WaveManager.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\StatType.cs" />
+    <Compile Include="Assets\_Project\Scripts\World\ArenaInteractable.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\RunStateController.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\WeaponDefinition.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyActor.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\IntermissionGamblingMenuView.cs" />
+    <Compile Include="Assets\_Project\Scripts\Settings\GameSettingsService.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\SettingsMenuView.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\SaveLoadMenuView.cs" />
+    <Compile Include="Assets\_Project\Scripts\Combat\WeaponDropService.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\EntityStatsDefinition.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\ArenaRunBootstrapper.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\PlayerActor.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\RuntimeStatBlock.cs" />
+    <Compile Include="Assets\_Project\Scripts\Presentation\CinematicCameraController.cs" />
     <Compile Include="Assets\_Project\Scripts\Presentation\CharacterAnimatorBridge.cs" />
     <Compile Include="Assets\_Project\Scripts\Economy\GoldWallet.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\RouletteWheelVisualGenerator.cs" />
+    <Compile Include="Assets\_Project\Scripts\Persistence\SaveLoadService.cs" />
+    <Compile Include="Assets\_Project\Scripts\Combat\PlayerWeaponInventory.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\IStatProvider.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\StoryCinematicOverlayView.cs" />
+    <Compile Include="Assets\_Project\Scripts\Persistence\GameSaveData.cs" />
     <Compile Include="Assets\_Project\Scripts\Waves\WaveProgressionState.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\DamageResult.cs" />
     <Compile Include="Assets\_Project\Scripts\Waves\WaveProgressionConfig.cs" />
@@ -85,14 +100,22 @@
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyPool.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\FirstPersonCameraController.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\SystemRandomSource.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\MedievalUiTheme.cs" />
+    <Compile Include="Assets\_Project\Scripts\Presentation\CombatVfxSpawner.cs" />
+    <Compile Include="Assets\_Project\Scripts\Presentation\ArenaAtmosphereController.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\RouletteColour.cs" />
+    <Compile Include="Assets\_Project\Scripts\Core\MainMenuSceneController.cs" />
+    <Compile Include="Assets\_Project\Scripts\UI\MainMenuView.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\ArenaNavMeshBuilder.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\IDamageable.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\HealthComponent.cs" />
+    <Compile Include="Assets\_Project\Scripts\Core\GameSessionManager.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\MeleeWeaponController.cs" />
+    <Compile Include="Assets\_Project\Scripts\Combat\WeaponInstance.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\DamageCalculator.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\RunState.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\RouletteGamblingController.cs" />
+    <Compile Include="Assets\_Project\Scripts\Presentation\GameAudioPresenter.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\_Project\Scripts\GoldAndGore.Runtime.asmdef" />

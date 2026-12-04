@@ -289,12 +289,12 @@ namespace GoldAndGore.UI
             if (_headerText != null && _waveManager != null)
             {
                 int clearedWave = Mathf.Max(1, _waveManager.CurrentWaveNumber);
-                _headerText.text = $"WAVE {clearedWave} CLEARED — ROULETTE GAMBLE";
+                _headerText.text = $"✦ WAVE {clearedWave} CLEARED — THE GILDED WHEEL ✦";
             }
 
             if (_goldAndCostText != null && _gamblingController != null)
             {
-                _goldAndCostText.text = $"GOLD: {_gamblingController.CurrentGold}   |   NEXT GAMBLE COST: {_gamblingController.NextGambleCost}";
+                _goldAndCostText.text = $"<color=#F2CB5E><b>PURSE: {_gamblingController.CurrentGold} GOLD</b></color>   ✦   <color=#EFE3C8>WAGER COST: {_gamblingController.NextGambleCost} GOLD</color>";
             }
 
             RefreshButtonInteractability();
@@ -325,16 +325,16 @@ namespace GoldAndGore.UI
             if (result.IsWin)
             {
                 outcomeLabel = result.ChosenColour == RouletteColour.Green
-                    ? $"<color=#44FF66><b>GREEN JACKPOT WIN! ({result.ColourMultiplier * 100f:F0}% Stat Added!)</b></color>"
-                    : "<color=#44FF66><b>WIN! (100% Stat Added!)</b></color>";
+                    ? $"<color=#F5D566><b>✦ GREEN ZERO JACKPOT! ({result.ColourMultiplier * 100f:F0}% STAT BLESSING!) ✦</b></color>"
+                    : "<color=#7AD45C><b>✦ FORTUNE FAVORS YOU! (+100% STAT BLESSING!) ✦</b></color>";
             }
             else if (result.IsConsolationGain)
             {
-                outcomeLabel = "<color=#FFD24C><b>WHEEL MISSED — CONSOLATION (+25% Stat Added!)</b></color>";
+                outcomeLabel = "<color=#E8BE54><b>WHEEL MISSED — GILDED CONSOLATION (+25% STAT!)</b></color>";
             }
             else
             {
-                outcomeLabel = "<color=#FF5555><b>UNLUCKY LOSS! (10% Penalty Roll — Stat Lost!)</b></color>";
+                outcomeLabel = "<color=#D63832><b>☠ BLOOD TAX COLLECTED! (10% CURSE — STAT LOST!) ☠</b></color>";
             }
 
             string sign = result.FinalStatDelta >= 0f ? "+" : string.Empty;
@@ -427,7 +427,7 @@ namespace GoldAndGore.UI
             {
                 if (_outcomeSummaryText != null)
                 {
-                    _outcomeSummaryText.text = "Choose Red (x2), Black (x2), or Green (x37) to gamble your gold, or start the next wave.";
+                    _outcomeSummaryText.text = "Wager your gold on <b>Red (+100%)</b>, <b>Black (+100%)</b>, or <b>Green Zero (+500%)</b>, visit the Armory, or march into the next wave.";
                 }
 
                 RefreshMenuState();

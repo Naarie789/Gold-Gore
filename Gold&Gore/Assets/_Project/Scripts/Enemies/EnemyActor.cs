@@ -698,7 +698,8 @@ namespace GoldAndGore.Enemies
                 _goldWallet.TryAddGold(finalGoldReward, this);
             }
 
-            GameAudioPresenter.Instance?.PlayEnemyKill();
+            CombatVfxSpawner.SpawnGoldCoinBurstVfx(transform.position);
+            GameAudioPresenter.Instance?.PlayEnemyKillAt(transform.position);
             ConfirmedDeath?.Invoke(this);
         }
 

@@ -19,6 +19,22 @@ namespace GoldAndGore.Player
         private float _sprintSpeedMultiplier = 1.35f;
 
         [SerializeField]
+        [Min(1f)]
+        private float _groundAcceleration = 32f;
+
+        [SerializeField]
+        [Min(1f)]
+        private float _airAcceleration = 14f;
+
+        [SerializeField]
+        [Min(0f)]
+        private float _coyoteTimeSeconds = 0.12f;
+
+        [SerializeField]
+        [Min(0f)]
+        private float _jumpBufferSeconds = 0.12f;
+
+        [SerializeField]
         [Min(0.1f)]
         private float _jumpHeight = 1.25f;
 
@@ -60,7 +76,10 @@ namespace GoldAndGore.Player
         private Vector3 _dashWorldDirection;
         private float _dashTimeRemaining;
         private float _dashCooldownRemaining;
+        private float _coyoteTimeRemaining;
+        private float _jumpBufferRemaining;
         private float _verticalVelocity;
+        private bool _isSprinting;
         private bool _isInitialized;
 
         public CharacterController CharacterController => _characterController;
@@ -68,7 +87,9 @@ namespace GoldAndGore.Player
         public float VerticalVelocity => _verticalVelocity;
         public bool IsGrounded => _characterController != null && _characterController.isGrounded;
         public bool IsDashing => _dashTimeRemaining > 0f;
+        public bool IsSprinting => _isSprinting;
         public float DashCooldownRemaining => _dashCooldownRemaining;
+        public float DashCooldownDuration => Mathf.Max(0.1f, _dashCooldownSeconds);
         public Vector3 CurrentDashDirection => _dashWorldDirection;
 
         public float DashNormalizedProgress =>
@@ -113,7 +134,10 @@ namespace GoldAndGore.Player
             _dashWorldDirection = transform.forward;
             _dashTimeRemaining = 0f;
             _dashCooldownRemaining = 0f;
+            _coyoteTimeRemaining = 0f;
+            _jumpBufferRemaining = 0f;
             _verticalVelocity = 0f;
+            _isSprinting = false;
             _isInitialized = true;
         }
 
@@ -170,6 +194,7 @@ namespace GoldAndGore.Player
             _dashCooldownRemaining = Mathf.Max(_dashTimeRemaining, _dashCooldownSeconds);
             _currentHorizontalVelocity = _dashWorldDirection * (Mathf.Max(1f, CurrentMoveSpeedStat) * Mathf.Max(1.2f, _dashSpeedMultiplier));
 
+            CombatVfxSpawner.SpawnDashWindVfx(transform.position, _dashWorldDirection);
             GameAudioPresenter.Instance?.PlayDashWhoosh();
             DashStarted?.Invoke(_dashWorldDirection);
             return true;
@@ -247,7 +272,22 @@ namespace GoldAndGore.Player
                 }
             }
 
-            _currentHorizontalVelocity = ComputeHorizontalVelocity(moveInput, isSprinting);
+            Vector3 targetHorizontalVelocity = ComputeHorizontalVelocity(moveInput, isSprinting);
+            _isSprinting = isSprinting && !IsDashing && moveInput.sqrMagnitude > 0.01f && CanMove();
+
+            if (IsDashing)
+            {
+                _currentHorizontalVelocity = targetHorizontalVelocity;
+            }
+            else
+            {
+                bool groundedNow = _characterController == null || _characterController.isGrounded;
+                float accel = groundedNow ? _groundAcceleration : _airAcceleration;
+                _currentHorizontalVelocity = Vector3.MoveTowards(
+                    _currentHorizontalVelocity,
+                    targetHorizontalVelocity,
+                    accel * deltaTime);
+            }
 
             if (_characterController == null || !_characterController.enabled)
             {
@@ -255,14 +295,33 @@ namespace GoldAndGore.Player
             }
 
             bool grounded = _characterController.isGrounded;
-            if (grounded && _verticalVelocity < 0f)
+            if (grounded)
             {
-                _verticalVelocity = _groundedPullVelocity;
+                _coyoteTimeRemaining = _coyoteTimeSeconds;
+                if (_verticalVelocity < 0f)
+                {
+                    _verticalVelocity = _groundedPullVelocity;
+                }
+            }
+            else if (_coyoteTimeRemaining > 0f)
+            {
+                _coyoteTimeRemaining = Mathf.Max(0f, _coyoteTimeRemaining - deltaTime);
             }
 
-            if (grounded && jumpPressed && !IsDashing && _jumpHeight > 0f && _gravity < 0f)
+            if (jumpPressed)
+            {
+                _jumpBufferRemaining = _jumpBufferSeconds;
+            }
+            else if (_jumpBufferRemaining > 0f)
+            {
+                _jumpBufferRemaining = Mathf.Max(0f, _jumpBufferRemaining - deltaTime);
+            }
+
+            if (_coyoteTimeRemaining > 0f && _jumpBufferRemaining > 0f && !IsDashing && _jumpHeight > 0f && _gravity < 0f)
             {
                 _verticalVelocity = Mathf.Sqrt(_jumpHeight * -2f * _gravity);
+                _coyoteTimeRemaining = 0f;
+                _jumpBufferRemaining = 0f;
             }
 
             _verticalVelocity += _gravity * deltaTime;

@@ -198,9 +198,11 @@ namespace GoldAndGore.UI
             layoutElem.minHeight = 76f;
 
             Image bg = cardGo.AddComponent<Image>();
+            bg.sprite = isEquipped ? MedievalUiTheme.GetGildedCasinoSprite() : MedievalUiTheme.GetIronFrameSprite();
+            bg.type = Image.Type.Sliced;
             bg.color = isEquipped
-                ? new Color(0.18f, 0.24f, 0.14f, 0.96f)
-                : new Color(0.11f, 0.10f, 0.11f, 0.94f);
+                ? new Color(1f, 0.96f, 0.84f, 0.98f)
+                : new Color(0.92f, 0.88f, 0.82f, 0.95f);
 
             string rarityHex = GetRarityHex(weapon.Rarity);
             string title = $"<color={rarityHex}><b>[Lv.{weapon.Level} {weapon.Rarity.ToString().ToUpperInvariant()}] {weapon.DisplayName}</b></color>\n" +
@@ -267,6 +269,8 @@ namespace GoldAndGore.UI
             btnRt.offsetMax = Vector2.zero;
 
             Image btnBg = btnGo.AddComponent<Image>();
+            btnBg.sprite = MedievalUiTheme.GetBeveledButtonSprite();
+            btnBg.type = Image.Type.Sliced;
             btnBg.color = bgColor;
 
             Button btn = btnGo.AddComponent<Button>();
@@ -341,17 +345,17 @@ namespace GoldAndGore.UI
             switch (rarity)
             {
                 case WeaponRarity.Common:
-                    return "#D8D8D8";
+                    return "#DCD2BE";
                 case WeaponRarity.Uncommon:
-                    return "#55FF77";
+                    return "#76C75E";
                 case WeaponRarity.Rare:
-                    return "#4DA6FF";
+                    return "#6BA5D8";
                 case WeaponRarity.Epic:
-                    return "#C466FF";
+                    return "#C47CE0";
                 case WeaponRarity.Legendary:
-                    return "#FFB833";
+                    return "#F2C44D";
                 default:
-                    return "#FFFFFF";
+                    return "#EFE3C8";
             }
         }
 
@@ -360,15 +364,15 @@ namespace GoldAndGore.UI
             switch (rarity)
             {
                 case WeaponRarity.Uncommon:
-                    return new Color(0.33f, 1f, 0.47f, 1f);
+                    return new Color(0.46f, 0.78f, 0.37f, 1f);
                 case WeaponRarity.Rare:
-                    return new Color(0.30f, 0.65f, 1f, 1f);
+                    return new Color(0.42f, 0.65f, 0.85f, 1f);
                 case WeaponRarity.Epic:
-                    return new Color(0.77f, 0.40f, 1f, 1f);
+                    return new Color(0.77f, 0.49f, 0.88f, 1f);
                 case WeaponRarity.Legendary:
-                    return new Color(1f, 0.72f, 0.20f, 1f);
+                    return new Color(0.95f, 0.77f, 0.30f, 1f);
                 default:
-                    return new Color(0.85f, 0.85f, 0.85f, 1f);
+                    return new Color(0.86f, 0.82f, 0.75f, 1f);
             }
         }
 

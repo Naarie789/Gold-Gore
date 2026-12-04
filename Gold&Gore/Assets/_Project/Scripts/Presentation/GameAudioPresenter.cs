@@ -1,70 +1,86 @@
 using System;
+using GoldAndGore.Settings;
 using UnityEngine;
 
 namespace GoldAndGore.Presentation
 {
     /// <summary>
-    /// Synthesizes and plays responsive dark-fantasy combat and roulette sound effects
-    /// (sword swing, meaty hit, critical clang, enemy kill + gold clink, player hurt,
-    /// parry metallic clash, dash wind burst, roulette pocket tick, win chime, green jackpot fanfare,
-    /// loss horn, and boss wave war horn).
-    /// Also supports assigning custom AudioClips in the Inspector.
+    /// Multi-channel procedural and clip-based audio system for Gold &amp; Gore:
+    /// - Independent Master, SFX, Ambience, and UI volume channels synced with <see cref="GameSettingsService"/>.
+    /// - 3D spatial sound emitter pool for world-positioned combat impacts, enemy deaths, parry clashes, and war horns.
+    /// - Subtle dark-medieval ambient arena wind/drone loop that adapts to wave/intermission/boss states.
     /// </summary>
     [RequireComponent(typeof(AudioSource))]
     public sealed class GameAudioPresenter : MonoBehaviour
     {
         private const int SampleRate = 44100;
+        private const int SpatialPoolSize = 8;
 
         public static GameAudioPresenter Instance { get; private set; }
 
-        [Header("Volume Settings")]
+        [Header("Channel Volume Settings")]
         [SerializeField]
         [Range(0f, 1f)]
-        private float _masterVolume = 0.75f;
+        private float _masterVolume = 0.80f;
+
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _sfxVolume = 0.85f;
+
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _ambienceVolume = 0.55f;
+
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _uiVolume = 0.80f;
 
         [Header("Optional Custom AudioClips (Auto-Synthesized if Unassigned)")]
-        [SerializeField]
-        private AudioClip _swordSwingClip;
+        [SerializeField] private AudioClip _swordSwingClip;
+        [SerializeField] private AudioClip _meleeHitClip;
+        [SerializeField] private AudioClip _criticalHitClip;
+        [SerializeField] private AudioClip _enemyKillClip;
+        [SerializeField] private AudioClip _playerHurtClip;
+        [SerializeField] private AudioClip _parryClashClip;
+        [SerializeField] private AudioClip _dashWhooshClip;
+        [SerializeField] private AudioClip _rouletteTickClip;
+        [SerializeField] private AudioClip _rouletteWinClip;
+        [SerializeField] private AudioClip _rouletteJackpotClip;
+        [SerializeField] private AudioClip _rouletteLossClip;
+        [SerializeField] private AudioClip _bossWaveHornClip;
+        [SerializeField] private AudioClip _uiClickClip;
+        [SerializeField] private AudioClip _saveChimeClip;
+        [SerializeField] private AudioClip _arenaAmbienceClip;
 
-        [SerializeField]
-        private AudioClip _meleeHitClip;
-
-        [SerializeField]
-        private AudioClip _criticalHitClip;
-
-        [SerializeField]
-        private AudioClip _enemyKillClip;
-
-        [SerializeField]
-        private AudioClip _playerHurtClip;
-
-        [SerializeField]
-        private AudioClip _parryClashClip;
-
-        [SerializeField]
-        private AudioClip _dashWhooshClip;
-
-        [SerializeField]
-        private AudioClip _rouletteTickClip;
-
-        [SerializeField]
-        private AudioClip _rouletteWinClip;
-
-        [SerializeField]
-        private AudioClip _rouletteJackpotClip;
-
-        [SerializeField]
-        private AudioClip _rouletteLossClip;
-
-        [SerializeField]
-        private AudioClip _bossWaveHornClip;
-
-        private AudioSource _audioSource;
+        private AudioSource _sfx2DSource;
+        private AudioSource _ui2DSource;
+        private AudioSource _ambienceSource;
+        private AudioSource[] _spatialPool;
+        private int _nextSpatialIndex;
+        private float _ambienceIntensityScale = 1f;
         private bool _isInitialized;
+
+        public float MasterVolume => _masterVolume;
+        public float SfxVolume => _sfxVolume;
+        public float AmbienceVolume => _ambienceVolume;
+        public float UiVolume => _uiVolume;
 
         private void Awake()
         {
             Initialize();
+        }
+
+        private void OnDestroy()
+        {
+            if (Application.isPlaying)
+            {
+                GameSettingsService.Shared.SettingsChanged -= OnSettingsChanged;
+            }
+
+            if (Instance == this)
+            {
+                Instance = null;
+            }
         }
 
         public void Initialize()
@@ -75,44 +91,169 @@ namespace GoldAndGore.Presentation
             }
 
             Instance = this;
-            _audioSource = GetComponent<AudioSource>();
-            if (_audioSource == null)
+            _sfx2DSource = GetComponent<AudioSource>();
+            if (_sfx2DSource == null)
             {
-                _audioSource = gameObject.AddComponent<AudioSource>();
+                _sfx2DSource = gameObject.AddComponent<AudioSource>();
+            }
+            _sfx2DSource.playOnAwake = false;
+            _sfx2DSource.spatialBlend = 0f;
+
+            _ui2DSource = CreateChildAudioSource("AudioChannel_UI", spatialBlend: 0f, loop: false);
+            _ambienceSource = CreateChildAudioSource("AudioChannel_Ambience", spatialBlend: 0f, loop: true);
+
+            _spatialPool = new AudioSource[SpatialPoolSize];
+            for (int i = 0; i < SpatialPoolSize; i++)
+            {
+                AudioSource src = CreateChildAudioSource($"AudioChannel_Spatial3D_{i}", spatialBlend: 1f, loop: false);
+                src.rolloffMode = AudioRolloffMode.Logarithmic;
+                src.minDistance = 2.5f;
+                src.maxDistance = 38f;
+                src.dopplerLevel = 0.2f;
+                _spatialPool[i] = src;
             }
 
-            _audioSource.playOnAwake = false;
-            _audioSource.spatialBlend = 0f;
-
             EnsureClipsSynthesized();
+
+            if (Application.isPlaying)
+            {
+                ApplySettings(GameSettingsService.Shared.Current);
+                GameSettingsService.Shared.SettingsChanged -= OnSettingsChanged;
+                GameSettingsService.Shared.SettingsChanged += OnSettingsChanged;
+
+                if (_ambienceSource != null && _arenaAmbienceClip != null)
+                {
+                    _ambienceSource.clip = _arenaAmbienceClip;
+                    _ambienceSource.volume = ComputeAmbienceGain();
+                    _ambienceSource.Play();
+                }
+            }
+
             _isInitialized = true;
         }
 
-        public void PlaySwordSwing() => PlayOneShotSafe(_swordSwingClip, 0.45f, UnityEngine.Random.Range(0.92f, 1.08f));
-        public void PlayMeleeHit(bool isCritical) => PlayOneShotSafe(isCritical ? _criticalHitClip : _meleeHitClip, isCritical ? 0.85f : 0.65f, UnityEngine.Random.Range(0.95f, 1.05f));
-        public void PlayEnemyKill() => PlayOneShotSafe(_enemyKillClip, 0.80f, UnityEngine.Random.Range(0.95f, 1.05f));
-        public void PlayPlayerHurt() => PlayOneShotSafe(_playerHurtClip, 0.85f, UnityEngine.Random.Range(0.94f, 1.04f));
-        public void PlayParryClash() => PlayOneShotSafe(_parryClashClip, 0.90f, UnityEngine.Random.Range(0.96f, 1.06f));
-        public void PlayDashWhoosh() => PlayOneShotSafe(_dashWhooshClip, 0.55f, UnityEngine.Random.Range(0.95f, 1.05f));
-        public void PlayRouletteTick(float pitch = 1f) => PlayOneShotSafe(_rouletteTickClip, 0.40f, Mathf.Clamp(pitch, 0.7f, 1.35f));
-        public void PlayRouletteWin(bool isGreenJackpot) => PlayOneShotSafe(isGreenJackpot ? _rouletteJackpotClip : _rouletteWinClip, 0.85f, 1f);
-        public void PlayRouletteLoss() => PlayOneShotSafe(_rouletteLossClip, 0.75f, 1f);
-        public void PlayBossWaveHorn() => PlayOneShotSafe(_bossWaveHornClip, 0.85f, 1f);
+        public void ApplySettings(GameSettingsData settings)
+        {
+            if (settings == null)
+            {
+                return;
+            }
 
-        private void PlayOneShotSafe(AudioClip clip, float volumeScale, float pitch)
+            _masterVolume = Mathf.Clamp01(settings.MasterVolume);
+            _sfxVolume = Mathf.Clamp01(settings.SfxVolume);
+            _ambienceVolume = Mathf.Clamp01(settings.AmbienceVolume);
+            _uiVolume = Mathf.Clamp01(settings.UiVolume);
+
+            if (_ambienceSource != null)
+            {
+                _ambienceSource.volume = ComputeAmbienceGain();
+            }
+        }
+
+        public void SetAmbienceIntensity(float intensityScale)
+        {
+            _ambienceIntensityScale = Mathf.Clamp(intensityScale, 0.25f, 1.5f);
+            if (_ambienceSource != null)
+            {
+                _ambienceSource.volume = ComputeAmbienceGain();
+            }
+        }
+
+        // Gameplay SFX (2D + optional 3D spatial overload)
+        public void PlaySwordSwing() => PlaySfx2D(_swordSwingClip, 0.45f, UnityEngine.Random.Range(0.92f, 1.08f));
+        public void PlayMeleeHit(bool isCritical) => PlaySfx2D(isCritical ? _criticalHitClip : _meleeHitClip, isCritical ? 0.85f : 0.65f, UnityEngine.Random.Range(0.95f, 1.05f));
+        public void PlayMeleeHitAt(Vector3 worldPos, bool isCritical) => PlaySpatialSfx(isCritical ? _criticalHitClip : _meleeHitClip, worldPos, isCritical ? 0.90f : 0.70f, UnityEngine.Random.Range(0.94f, 1.06f));
+        public void PlayEnemyKill() => PlaySfx2D(_enemyKillClip, 0.80f, UnityEngine.Random.Range(0.95f, 1.05f));
+        public void PlayEnemyKillAt(Vector3 worldPos) => PlaySpatialSfx(_enemyKillClip, worldPos, 0.88f, UnityEngine.Random.Range(0.94f, 1.06f));
+        public void PlayPlayerHurt() => PlaySfx2D(_playerHurtClip, 0.85f, UnityEngine.Random.Range(0.94f, 1.04f));
+        public void PlayParryClash() => PlaySfx2D(_parryClashClip, 0.90f, UnityEngine.Random.Range(0.96f, 1.06f));
+        public void PlayDashWhoosh() => PlaySfx2D(_dashWhooshClip, 0.55f, UnityEngine.Random.Range(0.95f, 1.05f));
+        public void PlayBossWaveHorn() => PlaySfx2D(_bossWaveHornClip, 0.88f, 1f);
+
+        // UI & Gambling Channel
+        public void PlayRouletteTick(float pitch = 1f) => PlayUi(_rouletteTickClip, 0.42f, Mathf.Clamp(pitch, 0.7f, 1.35f));
+        public void PlayRouletteWin(bool isGreenJackpot) => PlayUi(isGreenJackpot ? _rouletteJackpotClip : _rouletteWinClip, 0.85f, 1f);
+        public void PlayRouletteLoss() => PlayUi(_rouletteLossClip, 0.75f, 1f);
+        public void PlayUiClick() => PlayUi(_uiClickClip, 0.52f, UnityEngine.Random.Range(0.96f, 1.04f));
+        public void PlaySaveChime() => PlayUi(_saveChimeClip, 0.72f, 1f);
+
+        private void OnSettingsChanged(GameSettingsData settings)
+        {
+            ApplySettings(settings);
+        }
+
+        private float ComputeAmbienceGain()
+        {
+            return Mathf.Clamp01(_masterVolume * _ambienceVolume * 0.28f * _ambienceIntensityScale);
+        }
+
+        private void PlaySfx2D(AudioClip clip, float volumeScale, float pitch)
         {
             if (!_isInitialized)
             {
                 Initialize();
             }
 
-            if (_audioSource == null || clip == null || !Application.isPlaying)
+            if (_sfx2DSource == null || clip == null || !Application.isPlaying)
             {
                 return;
             }
 
-            _audioSource.pitch = pitch;
-            _audioSource.PlayOneShot(clip, Mathf.Clamp01(_masterVolume * volumeScale));
+            _sfx2DSource.pitch = pitch;
+            _sfx2DSource.PlayOneShot(clip, Mathf.Clamp01(_masterVolume * _sfxVolume * volumeScale));
+        }
+
+        private void PlayUi(AudioClip clip, float volumeScale, float pitch)
+        {
+            if (!_isInitialized)
+            {
+                Initialize();
+            }
+
+            AudioSource source = _ui2DSource != null ? _ui2DSource : _sfx2DSource;
+            if (source == null || clip == null || !Application.isPlaying)
+            {
+                return;
+            }
+
+            source.pitch = pitch;
+            source.PlayOneShot(clip, Mathf.Clamp01(_masterVolume * _uiVolume * volumeScale));
+        }
+
+        public void PlaySpatialSfx(AudioClip clip, Vector3 worldPosition, float volumeScale = 0.8f, float pitch = 1f)
+        {
+            if (!_isInitialized)
+            {
+                Initialize();
+            }
+
+            if (_spatialPool == null || _spatialPool.Length == 0 || clip == null || !Application.isPlaying)
+            {
+                return;
+            }
+
+            AudioSource src = _spatialPool[_nextSpatialIndex % _spatialPool.Length];
+            _nextSpatialIndex = (_nextSpatialIndex + 1) % _spatialPool.Length;
+
+            if (src == null)
+            {
+                return;
+            }
+
+            src.transform.position = worldPosition;
+            src.pitch = pitch;
+            src.PlayOneShot(clip, Mathf.Clamp01(_masterVolume * _sfxVolume * volumeScale));
+        }
+
+        private AudioSource CreateChildAudioSource(string childName, float spatialBlend, bool loop)
+        {
+            var go = new GameObject(childName);
+            go.transform.SetParent(transform, worldPositionStays: false);
+            AudioSource src = go.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.spatialBlend = spatialBlend;
+            src.loop = loop;
+            return src;
         }
 
         private void EnsureClipsSynthesized()
@@ -129,6 +270,58 @@ namespace GoldAndGore.Presentation
             if (_rouletteJackpotClip == null) _rouletteJackpotClip = SynthesizeChime("SFX_RouletteJackpot", new[] { 523.25f, 659.25f, 783.99f, 1046.50f }, 0.85f);
             if (_rouletteLossClip == null) _rouletteLossClip = SynthesizeLossThud("SFX_RouletteLoss");
             if (_bossWaveHornClip == null) _bossWaveHornClip = SynthesizeWarHorn("SFX_BossWaveHorn");
+            if (_uiClickClip == null) _uiClickClip = SynthesizeUiClick("SFX_UiClick");
+            if (_saveChimeClip == null) _saveChimeClip = SynthesizeChime("SFX_SaveChime", new[] { 440f, 554.37f, 659.25f }, 0.42f);
+            if (_arenaAmbienceClip == null) _arenaAmbienceClip = SynthesizeDarkArenaAmbience("AMB_SlavicArenaDrone");
+        }
+
+        private static AudioClip SynthesizeUiClick(string name)
+        {
+            const float duration = 0.045f;
+            int samples = Mathf.RoundToInt(SampleRate * duration);
+            float[] data = new float[samples];
+
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)samples;
+                float timeSec = i / (float)SampleRate;
+                float env = Mathf.Exp(-t * 18f);
+                float body = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(780f, 320f, t) * timeSec);
+                float overtone = 0.35f * Mathf.Sin(2f * Mathf.PI * 1620f * timeSec) * Mathf.Exp(-t * 28f);
+                data[i] = Mathf.Clamp((body * 0.65f + overtone) * env, -1f, 1f);
+            }
+
+            return CreateClip(name, data);
+        }
+
+        private static AudioClip SynthesizeDarkArenaAmbience(string name)
+        {
+            const float duration = 4.0f;
+            int samples = Mathf.RoundToInt(SampleRate * duration);
+            float[] data = new float[samples];
+            var rng = new System.Random(909);
+            float windFilter = 0f;
+
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)samples;
+                float timeSec = i / (float)SampleRate;
+
+                // Seamless looping low dark-fantasy drone (D2 = 73.42 Hz, A2 = 110 Hz) + gentle wind bed
+                float lfo = 0.72f + (0.28f * Mathf.Sin(2f * Mathf.PI * t));
+                float drone =
+                    0.42f * Mathf.Sin(2f * Mathf.PI * 73.5f * timeSec) +
+                    0.24f * Mathf.Sin(2f * Mathf.PI * 110.25f * timeSec) +
+                    0.12f * Mathf.Sin(2f * Mathf.PI * 147.0f * timeSec);
+
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                windFilter += 0.015f * (noise - windFilter);
+                float wind = windFilter * 0.85f * lfo;
+
+                data[i] = Mathf.Clamp((drone * 0.45f * lfo) + wind, -1f, 1f);
+            }
+
+            return CreateClip(name, data);
         }
 
         private static AudioClip SynthesizeWhoosh(string name, float duration, float startFreq, float endFreq)
@@ -195,7 +388,6 @@ namespace GoldAndGore.Presentation
                 float t = i / (float)samples;
                 float timeSec = i / (float)SampleRate;
 
-                // Gore thud in first half + bright gold coin clink in second half
                 float thud = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(130f, 42f, t) * timeSec) * Mathf.Exp(-t * 12f) * 0.7f;
                 float splat = ((float)rng.NextDouble() * 2f - 1f) * Mathf.Exp(-t * 18f) * 0.4f;
 

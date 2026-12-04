@@ -116,13 +116,14 @@ namespace GoldAndGore.UI
             float maxRadius = center - 2f;
 
             Color32 transparent = new Color32(0, 0, 0, 0);
-            Color32 woodRim = new Color32(72, 34, 18, 255);
-            Color32 goldTrim = new Color32(228, 184, 68, 255);
-            Color32 pocketGreen = new Color32(24, 158, 54, 255);
-            Color32 pocketRed = new Color32(192, 32, 32, 255);
-            Color32 pocketBlack = new Color32(28, 28, 34, 255);
-            Color32 innerFelt = new Color32(22, 54, 32, 255);
-            Color32 centerBrass = new Color32(198, 152, 48, 255);
+            Color32 woodRim = new Color32(82, 36, 16, 255);
+            Color32 goldTrim = new Color32(236, 192, 72, 255);
+            Color32 goldSheen = new Color32(255, 232, 138, 255);
+            Color32 pocketGreen = new Color32(28, 136, 52, 255);
+            Color32 pocketRed = new Color32(178, 26, 24, 255);
+            Color32 pocketBlack = new Color32(26, 22, 24, 255);
+            Color32 innerFelt = new Color32(58, 16, 18, 255);
+            Color32 centerBrass = new Color32(224, 174, 56, 255);
 
             for (int y = 0; y < size; y++)
             {
@@ -139,26 +140,34 @@ namespace GoldAndGore.UI
                         continue;
                     }
 
-                    // Outer mahogany rim & gold bezel
-                    if (normR > 0.95f)
+                    // Warm top-left golden metallic sheen across gold bezel & brass hub
+                    float sheenFactor = Mathf.Clamp01(((dy - dx * 0.45f) / maxRadius + 0.5f) * 0.65f);
+                    Color32 litGold = new Color32(
+                        (byte)Mathf.Lerp(goldTrim.r, goldSheen.r, sheenFactor),
+                        (byte)Mathf.Lerp(goldTrim.g, goldSheen.g, sheenFactor),
+                        (byte)Mathf.Lerp(goldTrim.b, goldSheen.b, sheenFactor),
+                        255);
+
+                    // Outer mahogany rim & shiny gold bezel
+                    if (normR > 0.945f)
                     {
-                        pixels[(y * size) + x] = goldTrim;
+                        pixels[(y * size) + x] = litGold;
                         continue;
                     }
 
-                    if (normR > 0.88f)
+                    if (normR > 0.875f)
                     {
                         pixels[(y * size) + x] = woodRim;
                         continue;
                     }
 
-                    if (normR > 0.855f)
+                    if (normR > 0.850f)
                     {
-                        pixels[(y * size) + x] = goldTrim;
+                        pixels[(y * size) + x] = litGold;
                         continue;
                     }
 
-                    // 37 Pocket Ring (0.50 .. 0.855)
+                    // 37 Pocket Ring (0.50 .. 0.850)
                     if (normR >= 0.50f)
                     {
                         // Clockwise angle from 12 o'clock (+Y): atan2(dx, dy)
@@ -168,9 +177,9 @@ namespace GoldAndGore.UI
                         float withinPocketFrac = (shifted % DegreesPerPocket) / DegreesPerPocket;
 
                         // Gold fret lines between consecutive pockets and inner ring border
-                        if (withinPocketFrac < 0.045f || withinPocketFrac > 0.955f || normR < 0.525f || (normR > 0.66f && normR < 0.675f))
+                        if (withinPocketFrac < 0.05f || withinPocketFrac > 0.95f || normR < 0.53f || (normR > 0.66f && normR < 0.678f))
                         {
-                            pixels[(y * size) + x] = goldTrim;
+                            pixels[(y * size) + x] = litGold;
                             continue;
                         }
 
@@ -190,15 +199,14 @@ namespace GoldAndGore.UI
                         continue;
                     }
 
-                    // Inner turret hub & spokes (0.0 .. 0.50)
-                    if (normR < 0.13f)
+                    // Inner ornate brass turret hub & 4 spokes (0.0 .. 0.50)
+                    if (normR < 0.15f)
                     {
-                        pixels[(y * size) + x] = centerBrass;
+                        pixels[(y * size) + x] = litGold;
                         continue;
                     }
 
-                    // 4 golden turret spokes
-                    if (Mathf.Abs(dx) < 3.5f || Mathf.Abs(dy) < 3.5f)
+                    if (Mathf.Abs(dx) < 4.5f || Mathf.Abs(dy) < 4.5f)
                     {
                         pixels[(y * size) + x] = centerBrass;
                         continue;

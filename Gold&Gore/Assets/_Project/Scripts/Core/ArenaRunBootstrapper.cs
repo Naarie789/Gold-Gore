@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Economy;
 using GoldAndGore.Enemies;
@@ -27,6 +28,33 @@ namespace GoldAndGore.Core
     /// </summary>
     public sealed class ArenaRunBootstrapper : MonoBehaviour
     {
+        /// <summary>
+        /// Canonical village entrance starting point inside the fortified twin-towered Slavica gate
+        /// (EA03_Fence_WallGate_01a_PRE at (-3.9, -0.3, -8.4)), facing East (+X) into the village courtyard.
+        /// </summary>
+        public static readonly Vector3 DefaultVillageEntrancePosition = new Vector3(-1.5f, 0f, -8.0f);
+
+        /// <summary>
+        /// Wall-free center of the Slavica village entrance courtyard in front of the cobble stairs,
+        /// replacing the legacy (0, 0, 4.5) position that intersected EA03_Fence_Wall_01d_PRE (13).
+        /// </summary>
+        public static readonly Vector3 DefaultGamblingTablePosition = new Vector3(5.0f, 0f, -8.0f);
+
+        /// <summary>
+        /// Open village lane/courtyard enemy spawn points around the Slavica entrance and upper plaza.
+        /// </summary>
+        public static readonly Vector3[] DefaultVillageSpawnPointOffsets =
+        {
+            new Vector3(11.5f, 0f, -7.8f),
+            new Vector3(15.5f, 0f, -7.5f),
+            new Vector3(4.5f, 0f, 0.5f),
+            new Vector3(6.5f, 0f, 3.0f),
+            new Vector3(11.5f, 0f, 2.0f),
+            new Vector3(-1.5f, 0f, -17.5f),
+            new Vector3(8.5f, 0f, -23.0f),
+            new Vector3(-9.5f, 0f, -8.0f)
+        };
+
         [Header("Data Assets")]
         [SerializeField] private EntityStatsDefinition _playerStatsDefinition;
         [SerializeField] private WeaponDefinition _startingWeaponDefinition;
@@ -40,13 +68,19 @@ namespace GoldAndGore.Core
         [SerializeField] private bool _showMainMenuOnPlay = true;
         [SerializeField] private bool _autoStartWaveOneOnAwake = true;
         [SerializeField] private bool _autoBuildCanvasIfMissing = true;
+        [SerializeField] private bool _applyVillageEntranceLayout = true;
 
         [Header("Scene Components")]
         [SerializeField] private RunStateController _runStateController;
         [SerializeField] private PlayerActor _playerActor;
         [SerializeField] private RouletteGamblingController _gamblingController;
         [SerializeField] private WaveManager _waveManager;
+        [SerializeField] private AllyManager _allyManager;
         [SerializeField] private Transform[] _enemySpawnPoints;
+
+        [Header("Ally Companion Visuals")]
+        [SerializeField] private GameObject[] _allyVisualPrefabs;
+        [SerializeField] private Texture2D _allyVisualTexture;
 
         [Header("UI Views")]
         [SerializeField] private ArenaHudView _hudView;
@@ -76,6 +110,7 @@ namespace GoldAndGore.Core
         public PlayerActor PlayerActor => _playerActor;
         public RouletteGamblingController GamblingController => _gamblingController;
         public WaveManager WaveManager => _waveManager;
+        public AllyManager AllyManager => _allyManager;
         public ArenaHudView HudView => _hudView;
         public IntermissionGamblingMenuView IntermissionMenuView => _intermissionMenuView;
         public IntermissionArmoryView IntermissionArmoryView => _intermissionArmoryView;
@@ -173,7 +208,7 @@ namespace GoldAndGore.Core
             _settingsService = settingsServiceOverride ?? GameSettingsService.Shared;
             _totalKillsThisRun = 0;
 
-            Transform gamblingTableTransform = NormalizeSceneArenaProps();
+            Transform gamblingTableTransform = NormalizeSceneArenaProps(_applyVillageEntranceLayout);
 
             GameAudioPresenter audioPresenter = GetComponent<GameAudioPresenter>();
             if (audioPresenter == null)
@@ -198,7 +233,22 @@ namespace GoldAndGore.Core
                 }
             }
 
-            SnapTransformToWalkableGround(_playerActor.transform, 0.05f);
+            bool hasSlavicaMap = HasSlavicaMapEnvironment();
+            if (_applyVillageEntranceLayout && hasSlavicaMap)
+            {
+                Vector3 entrancePos = FindClearGroundPosition(DefaultVillageEntrancePosition, 0.05f, clearanceRadius: 0.45f, ignoredRoot: _playerActor.transform.root);
+                CharacterController playerCc = _playerActor.GetComponent<CharacterController>();
+                if (playerCc != null) playerCc.enabled = false;
+                _playerActor.transform.position = entrancePos;
+                if (playerCc != null) playerCc.enabled = true;
+
+                RepositionLegacySpawnPointsToVillage(_enemySpawnPoints);
+            }
+            else
+            {
+                SnapTransformToWalkableGround(_playerActor.transform, 0.05f);
+            }
+
             if (gamblingTableTransform != null)
             {
                 Vector3 toTable = gamblingTableTransform.position - _playerActor.transform.position;
@@ -212,7 +262,10 @@ namespace GoldAndGore.Core
             _initialPlayerPosition = _playerActor.transform.position;
             _initialPlayerRotation = _playerActor.transform.rotation;
 
-            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(_initialPlayerPosition, forceRebuild: false);
+            Vector3 navMeshCenter = hasSlavicaMap && _applyVillageEntranceLayout
+                ? DefaultGamblingTablePosition
+                : _initialPlayerPosition;
+            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(navMeshCenter, forceRebuild: false);
 
             _playerActor.Initialize(
                 statsDefinition: _playerStatsDefinition,
@@ -258,6 +311,22 @@ namespace GoldAndGore.Core
                 inventory: _weaponInventory,
                 randomSource: randomSource);
 
+            if (_allyManager == null)
+            {
+                _allyManager = GetComponent<AllyManager>() ?? gameObject.AddComponent<AllyManager>();
+            }
+
+            EnsureDefaultAllyVisualAssetsInEditor();
+            _allyManager.Initialize(
+                playerTransform: _playerActor.transform,
+                playerStats: _playerActor.Stats,
+                playerWeaponInventory: _weaponInventory,
+                waveManager: _waveManager,
+                runStateProvider: _runStateController,
+                randomSource: randomSource,
+                visualPrefabsOverride: _allyVisualPrefabs,
+                visualTextureOverride: _allyVisualTexture);
+
             // Presentation & World Immersion Systems (Skills 14, 22, 23, 36)
             Vector3 tablePos = gamblingTableTransform != null
                 ? gamblingTableTransform.position
@@ -267,7 +336,7 @@ namespace GoldAndGore.Core
             _cinematicCamera.Initialize(_playerActor.CameraController, _initialPlayerPosition, tablePos);
 
             _atmosphereController = GetComponent<ArenaAtmosphereController>() ?? gameObject.AddComponent<ArenaAtmosphereController>();
-            _atmosphereController.Initialize(_runStateController, _waveManager, gamblingTableTransform);
+            _atmosphereController.Initialize(_runStateController, _waveManager, gamblingTableTransform, _playerActor.transform);
 
             _interactionController = _playerActor.GetComponent<PlayerInteractionController>() ?? _playerActor.gameObject.AddComponent<PlayerInteractionController>();
             _interactionController.Initialize(_playerActor.CameraController != null ? _playerActor.CameraController.CameraPivot : _playerActor.transform);
@@ -291,7 +360,8 @@ namespace GoldAndGore.Core
                     onSaveToSlotRequested: SaveCurrentRunToSlot,
                     onSkipIntroRequested: SkipIntroAndStartWaveOne,
                     onReturnToMainMenuRequested: EnterMainMenu,
-                    onQuitRequested: QuitApplication);
+                    onQuitRequested: QuitApplication,
+                    allyManager: _allyManager);
 
                 _hudView = bundle.HudView;
                 _intermissionMenuView = bundle.IntermissionMenuView;
@@ -315,10 +385,11 @@ namespace GoldAndGore.Core
                         runStateProvider: _runStateController,
                         gamblingController: _gamblingController,
                         playerWeaponController: _playerActor.WeaponController,
-                        playerActor: _playerActor);
+                        playerActor: _playerActor,
+                        allyManager: _allyManager);
                 }
 
-                _intermissionMenuView?.Bind(_gamblingController, _waveManager, _runStateController);
+                _intermissionMenuView?.Bind(_gamblingController, _waveManager, _runStateController, allyManager: _allyManager);
                 _runEndOverlayView?.Bind(_runStateController, RestartRun);
             }
 
@@ -527,6 +598,12 @@ namespace GoldAndGore.Core
                 data.EquippedWeaponIndex = equippedIdx;
             }
 
+            if (_allyManager != null)
+            {
+                data.RecruitedAlliesCount = _allyManager.ActiveAllyCount;
+                data.AvailableAllyRecruits = _allyManager.AvailableRecruitTokens;
+            }
+
             return _saveService.SaveRun(slotIndex, data);
         }
 
@@ -605,6 +682,7 @@ namespace GoldAndGore.Core
                 }
             }
             _weaponInventory?.RestoreInventory(restoredWeapons, data.EquippedWeaponIndex);
+            _allyManager?.RestoreFromSave(data.RecruitedAlliesCount, data.AvailableAllyRecruits);
 
             // 5. Restore to Wave 1 combat if saved before clearing Wave 1, or Intermission checkpoint after ClearedWaveNumber
             if (data.ClearedWaveNumber <= 0)
@@ -657,6 +735,7 @@ namespace GoldAndGore.Core
             _gamblingController.Wallet.Reset(_startingGold);
             _gamblingController.GamblingService.ResetRun();
             _weaponInventory?.ResetToStarter(_startingWeaponDefinition);
+            _allyManager?.ResetRun();
             _intermissionArmoryView?.CloseArmory();
             _intermissionArmoryView?.RefreshArmoryList();
             RefreshArmoryButtonLabel();
@@ -704,6 +783,15 @@ namespace GoldAndGore.Core
 
         private void OnWaveCompletedForAutoSave(int clearedWaveNumber)
         {
+            if (_waveManager != null && _waveManager.Config != null && _waveManager.Config.IsBossWave(clearedWaveNumber))
+            {
+                _hudView?.ShowAnnouncement(
+                    "✦  BOSS SLAIN — NEW ALLY READY  ✦",
+                    "Engage a sworn companion in the Intermission menu! Their stats & weapon auto-upgrade with yours.",
+                    new Color(0.48f, 0.88f, 0.44f, 1f),
+                    durationSeconds: 3.4f);
+            }
+
             if (!Application.isPlaying)
             {
                 return;
@@ -913,13 +1001,12 @@ namespace GoldAndGore.Core
                 tableInteract.Interacted += OnCourtyardPropInteracted;
             }
 
-            // Create a handcrafted low-poly medieval Blood-Oath War Bell post near the starting courtyard if not present
+            // Create a handcrafted low-poly medieval Blood-Oath War Bell post cleanly in the open courtyard near the table
             if (gamblingTable != null && GameObject.Find("Arena_BloodOathBell") == null)
             {
                 var bellRoot = new GameObject("Arena_BloodOathBell");
-                Vector3 bellPos = gamblingTable.position + new Vector3(-3.2f, 0f, -1.6f);
-                bellRoot.transform.position = bellPos;
-                SnapTransformToWalkableGround(bellRoot.transform, 0f);
+                Vector3 desiredBellPos = gamblingTable.position + new Vector3(2.8f, 0f, 1.2f);
+                bellRoot.transform.position = FindClearGroundPosition(desiredBellPos, 0f, clearanceRadius: 0.7f, ignoredRoot: gamblingTable.root);
 
                 Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
                 Material woodMat = litShader != null ? new Material(litShader) { color = new Color(0.26f, 0.16f, 0.10f, 1f) } : null;
@@ -958,9 +1045,9 @@ namespace GoldAndGore.Core
             if (r != null && mat != null) r.sharedMaterial = mat;
         }
 
-        private static Transform NormalizeSceneArenaProps()
+        private static Transform NormalizeSceneArenaProps(bool applyVillageEntranceLayout)
         {
-            bool hasMapEnvironment = GameObject.Find("Terrain") != null || GameObject.Find("Environments") != null;
+            bool hasMapEnvironment = HasSlavicaMapEnvironment();
             if (hasMapEnvironment)
             {
                 GameObject fallbackFloor = GameObject.Find("Arena_Floor");
@@ -974,7 +1061,20 @@ namespace GoldAndGore.Core
             if (tableProp != null)
             {
                 tableProp.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
-                SnapTransformToWalkableGround(tableProp.transform, 0f);
+
+                // Relocate out of the legacy (0, 0, 4.5) wall position into the open Slavica village entrance courtyard
+                if (applyVillageEntranceLayout && hasMapEnvironment)
+                {
+                    tableProp.transform.position = FindClearGroundPosition(
+                        DefaultGamblingTablePosition,
+                        heightOffset: 0f,
+                        clearanceRadius: 1.05f,
+                        ignoredRoot: tableProp.transform.root);
+                }
+                else
+                {
+                    SnapTransformToWalkableGround(tableProp.transform, 0f);
+                }
 
                 GameObject diceProp = GameObject.Find("Arena_GamblingDiceProp");
                 if (diceProp != null)
@@ -987,6 +1087,157 @@ namespace GoldAndGore.Core
             }
 
             return null;
+        }
+
+        private static bool HasSlavicaMapEnvironment()
+        {
+            return GameObject.Find("Terrain") != null || GameObject.Find("Environments") != null;
+        }
+
+        private static void RepositionLegacySpawnPointsToVillage(Transform[] spawnPoints)
+        {
+            if (spawnPoints == null || spawnPoints.Length == 0)
+            {
+                return;
+            }
+
+            for (int i = 0; i < spawnPoints.Length; i++)
+            {
+                Transform pt = spawnPoints[i];
+                if (pt == null)
+                {
+                    continue;
+                }
+
+                Vector3 desired = DefaultVillageSpawnPointOffsets[i % DefaultVillageSpawnPointOffsets.Length];
+                pt.position = FindClearGroundPosition(desired, 0.05f, clearanceRadius: 0.55f, ignoredRoot: pt.root);
+
+                Vector3 toEntrance = DefaultVillageEntrancePosition - pt.position;
+                toEntrance.y = 0f;
+                if (toEntrance.sqrMagnitude > 0.01f)
+                {
+                    pt.rotation = Quaternion.LookRotation(toEntrance.normalized, Vector3.up);
+                }
+            }
+        }
+
+        private static Vector3 FindClearGroundPosition(
+            Vector3 desiredPosition,
+            float heightOffset,
+            float clearanceRadius,
+            Transform ignoredRoot)
+        {
+            Vector3 snapped = SnapPositionToGroundStatic(desiredPosition, heightOffset, ignoredRoot);
+            if (!IsBlockedByWallCollider(snapped, clearanceRadius, ignoredRoot))
+            {
+                return snapped;
+            }
+
+            // Probe concentric rings around desiredPosition to guarantee zero wall overlap
+            float[] radii = { 1.0f, 1.8f, 2.6f, 3.5f };
+            for (int r = 0; r < radii.Length; r++)
+            {
+                for (int a = 0; a < 8; a++)
+                {
+                    float rad = (a / 8f) * Mathf.PI * 2f;
+                    Vector3 candidate = desiredPosition + new Vector3(Mathf.Cos(rad) * radii[r], 0f, Mathf.Sin(rad) * radii[r]);
+                    Vector3 grounded = SnapPositionToGroundStatic(candidate, heightOffset, ignoredRoot);
+                    if (!IsBlockedByWallCollider(grounded, clearanceRadius, ignoredRoot))
+                    {
+                        return grounded;
+                    }
+                }
+            }
+
+            return snapped;
+        }
+
+        private static Vector3 SnapPositionToGroundStatic(Vector3 position, float heightOffset, Transform ignoredRoot)
+        {
+            Vector3 origin = new Vector3(position.x, position.y + 45f, position.z);
+            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 120f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.normal.y >= 0.45f && (ignoredRoot == null || hit.collider.transform.root != ignoredRoot))
+                {
+                    return hit.point + new Vector3(0f, heightOffset, 0f);
+                }
+            }
+
+            return new Vector3(position.x, heightOffset, position.z);
+        }
+
+        private static bool IsBlockedByWallCollider(Vector3 groundPosition, float clearanceRadius, Transform ignoredRoot)
+        {
+            Vector3 bottom = groundPosition + new Vector3(0f, 0.55f, 0f);
+            Vector3 top = groundPosition + new Vector3(0f, 1.85f, 0f);
+            Collider[] hits = Physics.OverlapCapsule(bottom, top, Mathf.Max(0.25f, clearanceRadius), ~0, QueryTriggerInteraction.Ignore);
+
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider col = hits[i];
+                if (col == null) continue;
+                if (ignoredRoot != null && col.transform.root == ignoredRoot) continue;
+                if (col is TerrainCollider) continue;
+
+                string objName = col.gameObject.name;
+                if (objName.IndexOf("Road", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Terrain", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Ground", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Mud", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Sand", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    continue;
+                }
+
+                // Ignore low flat ground meshes beneath waist height
+                if (col.bounds.max.y <= groundPosition.y + 0.45f)
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        private void EnsureDefaultAllyVisualAssetsInEditor()
+        {
+#if UNITY_EDITOR
+            if (_allyVisualPrefabs == null || _allyVisualPrefabs.Length == 0)
+            {
+                string[] allyModelPaths =
+                {
+                    "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/rich_citizzens_2.fbx",
+                    "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/rich_citizzens_3.fbx",
+                    "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/city_dwellers_2.fbx",
+                    "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/peasant_2.fbx",
+                    "Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/peasant_3.fbx"
+                };
+
+                var loaded = new List<GameObject>(allyModelPaths.Length);
+                for (int i = 0; i < allyModelPaths.Length; i++)
+                {
+                    GameObject model = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(allyModelPaths[i]);
+                    if (model != null)
+                    {
+                        loaded.Add(model);
+                    }
+                }
+
+                if (loaded.Count > 0)
+                {
+                    _allyVisualPrefabs = loaded.ToArray();
+                }
+            }
+
+            if (_allyVisualTexture == null)
+            {
+                _allyVisualTexture = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Free Medieval 3D People Low Poly Pack/texture/people_texture_map.png");
+            }
+#endif
         }
 
         private static void SnapTransformToWalkableGround(Transform target, float heightOffset)

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using GoldAndGore.Allies;
 using GoldAndGore.Player;
 using Unity.AI.Navigation;
 using UnityEngine;
@@ -81,6 +82,20 @@ namespace GoldAndGore.Enemies
                     markups.Add(new NavMeshBuildMarkup
                     {
                         root = enemies[i].transform,
+                        overrideArea = false,
+                        ignoreFromBuild = true
+                    });
+                }
+            }
+
+            AllyActor[] allies = Object.FindObjectsByType<AllyActor>();
+            for (int i = 0; i < allies.Length; i++)
+            {
+                if (allies[i] != null)
+                {
+                    markups.Add(new NavMeshBuildMarkup
+                    {
+                        root = allies[i].transform,
                         overrideArea = false,
                         ignoreFromBuild = true
                     });

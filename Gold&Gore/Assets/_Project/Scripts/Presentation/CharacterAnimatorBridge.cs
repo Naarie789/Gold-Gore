@@ -1,4 +1,5 @@
 using System;
+using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Enemies;
 using GoldAndGore.Player;
@@ -114,6 +115,9 @@ namespace GoldAndGore.Presentation
         [SerializeField]
         private EnemyActor _enemyActor;
 
+        [SerializeField]
+        private AllyActor _allyActor;
+
         [Header("Procedural Skeletal & Hit Flash Settings")]
         [SerializeField]
         private bool _enableProceduralFallback = true;
@@ -207,7 +211,8 @@ namespace GoldAndGore.Presentation
             PlayerMovementController playerMovement = null,
             EnemyActor enemyActor = null,
             Animator animator = null,
-            Transform proceduralVisualTarget = null)
+            Transform proceduralVisualTarget = null,
+            AllyActor allyActor = null)
         {
             UnsubscribeEvents();
 
@@ -215,6 +220,7 @@ namespace GoldAndGore.Presentation
             _weaponController = weaponController != null ? weaponController : (_weaponController != null ? _weaponController : GetComponentInParent<MeleeWeaponController>());
             _playerMovement = playerMovement != null ? playerMovement : (_playerMovement != null ? _playerMovement : GetComponentInParent<PlayerMovementController>());
             _enemyActor = enemyActor != null ? enemyActor : (_enemyActor != null ? _enemyActor : GetComponentInParent<EnemyActor>());
+            _allyActor = allyActor != null ? allyActor : (_allyActor != null ? _allyActor : GetComponentInParent<AllyActor>());
             _animator = animator != null ? animator : (_animator != null ? _animator : GetComponentInChildren<Animator>());
 
             // Disable any empty Animator without a controller so Unity Mecanim never forces a T-pose over our procedural bones
@@ -358,6 +364,17 @@ namespace GoldAndGore.Presentation
                 return 0f;
             }
 
+            if (_allyActor != null)
+            {
+                if ((_allyActor.CurrentState == AllyAIState.FollowPlayer || _allyActor.CurrentState == AllyAIState.MoveToEnemy) &&
+                    _allyActor.Stats != null)
+                {
+                    return _allyActor.Stats.GetValue(StatType.MovementSpeed);
+                }
+
+                return 0f;
+            }
+
             return 0f;
         }
 
@@ -439,12 +456,15 @@ namespace GoldAndGore.Presentation
             float targetSpineYaw = isMoving ? (-sinPhase * 5f) : 0f;
 
             bool isAttackWindup = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackWindup) ||
+                                  (_allyActor != null && _allyActor.CurrentState == AllyAIState.AttackWindup) ||
                                   (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Windup);
 
             bool isAttackActive = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackActive) ||
+                                  (_allyActor != null && _allyActor.CurrentState == AllyAIState.AttackActive) ||
                                   (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Active);
 
             bool isAttackRecover = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackRecover) ||
+                                   (_allyActor != null && _allyActor.CurrentState == AllyAIState.AttackRecover) ||
                                    (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Recovery);
 
             if (isEnemyStunned)

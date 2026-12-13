@@ -52,6 +52,8 @@ namespace GoldAndGore.Persistence
         public List<SerializedWeaponRecord> OwnedWeapons = new List<SerializedWeaponRecord>();
         public int EquippedWeaponIndex;
         public string EquippedWeaponDisplayName = "Knight's Longsword";
+        public int RecruitedAlliesCount;
+        public int AvailableAllyRecruits;
     }
 
     /// <summary>

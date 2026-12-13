@@ -65,6 +65,7 @@ namespace GoldAndGore.Waves
         public int TotalWaves => _config != null ? _config.TotalWaves : WaveProgressionConfig.RequiredTotalWaves;
         public int PendingSpawnCount => _pendingSpawns.Count;
         public int ActiveLivingEnemyCount => _activeLivingEnemies.Count;
+        public IReadOnlyCollection<EnemyActor> ActiveLivingEnemies => _activeLivingEnemies;
         public int RemainingWaveEnemyCount => _pendingSpawns.Count + _activeLivingEnemies.Count;
         public int TotalWaveEnemiesScheduled => _totalWaveEnemiesScheduled;
         public int KilledThisWaveCount => _killedThisWaveCount;

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Economy;
@@ -104,6 +105,12 @@ namespace GoldAndGore.UI
         [SerializeField]
         private GameObject _combatHudGroupRoot;
 
+        [SerializeField]
+        private GameObject _alliesStatusPanelRoot;
+
+        [SerializeField]
+        private Text _alliesStatusText;
+
         private readonly StringBuilder _statsBuilder = new StringBuilder(640);
         private readonly List<EnemyActor> _activeBosses = new List<EnemyActor>(4);
 
@@ -116,6 +123,7 @@ namespace GoldAndGore.UI
         private MeleeWeaponController _playerWeaponController;
         private GoldAndGore.Player.PlayerMovementController _playerMovementController;
         private GoldAndGore.Player.PlayerActor _playerActor;
+        private AllyManager _allyManager;
 
         private float _currentDamageFlashAlpha;
         private float _lowHealthPulsePhase;
@@ -201,7 +209,10 @@ namespace GoldAndGore.UI
             GameObject interactPromptRoot = null,
             Text interactPromptText = null,
             GameObject combatHudGroupRoot = null,
-            GoldAndGore.Player.PlayerActor playerActor = null)
+            GoldAndGore.Player.PlayerActor playerActor = null,
+            AllyManager allyManager = null,
+            GameObject alliesStatusPanelRoot = null,
+            Text alliesStatusText = null)
         {
             UnsubscribeAll();
 
@@ -227,9 +238,12 @@ namespace GoldAndGore.UI
             if (interactPromptRoot != null) _interactPromptRoot = interactPromptRoot;
             if (interactPromptText != null) _interactPromptText = interactPromptText;
             if (combatHudGroupRoot != null) _combatHudGroupRoot = combatHudGroupRoot;
+            if (alliesStatusPanelRoot != null) _alliesStatusPanelRoot = alliesStatusPanelRoot;
+            if (alliesStatusText != null) _alliesStatusText = alliesStatusText;
 
             _playerActor = playerActor;
             _playerMovementController = playerActor != null ? playerActor.Movement : null;
+            _allyManager = allyManager;
 
             if (_statsPanelRoot == null && _statsSheetText != null && _statsSheetText.transform.parent != null)
             {
@@ -286,6 +300,12 @@ namespace GoldAndGore.UI
                 _gamblingController.GamblePresentationCompleted += OnGamblePresentationCompleted;
             }
 
+            if (_allyManager != null)
+            {
+                _allyManager.AlliesChanged += RefreshAlliesStatusPlaque;
+                _allyManager.RecruitAvailabilityChanged += OnAllyRecruitAvailabilityChanged;
+            }
+
             UpdateStatsPanelVisibility(_runStateProvider != null ? _runStateProvider.CurrentState : RunState.Playing);
             RefreshBossHealthBar();
             RefreshAll();
@@ -308,6 +328,7 @@ namespace GoldAndGore.UI
             RefreshBossHealthBar();
             RefreshStatsSheet();
             RefreshControlsAndWeaponReadout();
+            RefreshAlliesStatusPlaque();
         }
 
         public void SetInteractPrompt(string title, string actionLabel, bool visible)
@@ -442,6 +463,11 @@ namespace GoldAndGore.UI
                 string parryStr = parryCd <= 0.01f ? "<color=#E8BE54><b>PARRY READY</b></color>" : $"<color=#A08E78>PARRY {parryCd:F1}s</color>";
                 string dashStr = dashCd <= 0.01f ? "<color=#E8BE54><b>DASH READY</b></color>" : $"<color=#A08E78>DASH {dashCd:F1}s</color>";
                 _abilityStatusText.text = $"{parryStr}   |   {dashStr}";
+            }
+
+            if (_alliesStatusPanelRoot != null && _alliesStatusPanelRoot.activeSelf && _allyManager != null)
+            {
+                RefreshAlliesStatusPlaque();
             }
 
             if (_hitMarkerTimer > 0f && deltaTime > 0f)
@@ -876,6 +902,46 @@ namespace GoldAndGore.UI
             }
         }
 
+        private void OnAllyRecruitAvailabilityChanged(int availableTokens)
+        {
+            RefreshAlliesStatusPlaque();
+        }
+
+        public void RefreshAlliesStatusPlaque()
+        {
+            if (_alliesStatusPanelRoot == null && _alliesStatusText == null)
+            {
+                return;
+            }
+
+            bool hasAllies = _allyManager != null && _allyManager.ActiveAllyCount > 0;
+            bool show = hasAllies && (_runStateProvider == null || _runStateProvider.CurrentState == RunState.Playing || _runStateProvider.CurrentState == RunState.Paused);
+
+            if (_alliesStatusPanelRoot != null)
+            {
+                _alliesStatusPanelRoot.SetActive(show);
+            }
+
+            if (!show || _alliesStatusText == null)
+            {
+                return;
+            }
+
+            int living = _allyManager.LivingAllyCount;
+            int total = _allyManager.ActiveAllyCount;
+            AllyActor lead = _allyManager.ActiveAllies[0];
+            string weaponText = lead != null && lead.SyncedWeapon != null
+                ? $"Lv.{lead.SyncedWeapon.Level} {lead.SyncedWeapon.DisplayName}"
+                : "Synced Gear";
+            string leadHp = lead != null && lead.Health != null
+                ? $"{Mathf.CeilToInt(lead.Health.CurrentHealth)}/{Mathf.CeilToInt(lead.Health.MaxHealth)}"
+                : string.Empty;
+
+            _alliesStatusText.text = total == 1 && lead != null
+                ? $"<color=#7AD45C><b>⚔ {lead.DisplayName.ToUpperInvariant()}</b></color>  ({leadHp})\n<size=14><color=#E8BE54>{weaponText}</color></size>"
+                : $"<color=#7AD45C><b>⚔ SWORN ALLIES: {living} / {total}</b></color>\n<size=14><color=#E8BE54>Gear: {weaponText}</color></size>";
+        }
+
         private void UnsubscribeAll()
         {
             ClearTrackedBosses();
@@ -917,6 +983,12 @@ namespace GoldAndGore.UI
             if (_playerWeaponController != null)
             {
                 _playerWeaponController.TargetHit -= OnPlayerTargetHit;
+            }
+
+            if (_allyManager != null)
+            {
+                _allyManager.AlliesChanged -= RefreshAlliesStatusPlaque;
+                _allyManager.RecruitAvailabilityChanged -= OnAllyRecruitAvailabilityChanged;
             }
         }
     }

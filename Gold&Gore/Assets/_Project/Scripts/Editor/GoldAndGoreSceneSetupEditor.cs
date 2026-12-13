@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Enemies;
@@ -218,9 +219,15 @@ namespace GoldAndGore.Editor
                 floor.transform.localScale = new Vector3(4f, 1f, 4f);
             }
 
-            Vector3 playerBasePos = SnapPositionToGround(new Vector3(0f, 0f, 0f), 0.05f);
+            Vector3 playerBasePos = hasExistingMapEnvironment
+                ? SnapPositionToGround(ArenaRunBootstrapper.DefaultVillageEntrancePosition, 0.05f)
+                : SnapPositionToGround(new Vector3(0f, 0f, 0f), 0.05f);
 
-            // Center Gambling Table prop scaled to 0.4 + Gambling Dice prop on top of the table
+            Vector3 tableTargetPos = hasExistingMapEnvironment
+                ? SnapPositionToGround(ArenaRunBootstrapper.DefaultGamblingTablePosition, 0f)
+                : SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
+
+            // Gambling Table prop scaled to 0.4 in the open village entrance courtyard + Gambling Dice prop on top
             GameObject tableInstance = GameObject.Find("Arena_GamblingTableProp");
             if (tableInstance == null)
             {
@@ -235,7 +242,7 @@ namespace GoldAndGore.Editor
             if (tableInstance != null)
             {
                 tableInstance.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
-                tableInstance.transform.position = SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
+                tableInstance.transform.position = tableTargetPos;
 
                 GameObject diceInstance = GameObject.Find("Arena_GamblingDiceProp");
                 if (diceInstance == null)
@@ -255,7 +262,7 @@ namespace GoldAndGore.Editor
                 }
             }
 
-            // 8 Perimeter Spawn Points snapped to map ground height
+            // 8 Spawn Points snapped to open village courtyard/lane ground positions
             GameObject spawnRoot = GameObject.Find("Arena_SpawnPoints");
             if (spawnRoot == null)
             {
@@ -275,8 +282,17 @@ namespace GoldAndGore.Editor
                     existing = ptGo.transform;
                 }
 
-                float angle = (i / 8f) * Mathf.PI * 2f;
-                Vector3 rawPos = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                Vector3 rawPos;
+                if (hasExistingMapEnvironment && i < ArenaRunBootstrapper.DefaultVillageSpawnPointOffsets.Length)
+                {
+                    rawPos = ArenaRunBootstrapper.DefaultVillageSpawnPointOffsets[i];
+                }
+                else
+                {
+                    float angle = (i / 8f) * Mathf.PI * 2f;
+                    rawPos = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                }
+
                 Vector3 groundedPos = SnapPositionToGround(rawPos, 0.05f);
                 existing.position = groundedPos;
 
@@ -314,6 +330,12 @@ namespace GoldAndGore.Editor
             }
 
             playerActor.transform.position = playerBasePos;
+            Vector3 lookToTable = tableTargetPos - playerBasePos;
+            lookToTable.y = 0f;
+            if (lookToTable.sqrMagnitude > 0.25f)
+            {
+                playerActor.transform.rotation = Quaternion.LookRotation(lookToTable.normalized, Vector3.up);
+            }
 
             // Attach Scene Camera (even if untagged/orthographic as in Slavica Free 2022 Version) to Rio's FirstPersonCameraPivot
             Transform cameraPivot = playerActor.transform.Find("FirstPersonCameraPivot");
@@ -378,6 +400,23 @@ namespace GoldAndGore.Editor
             WaveManager waveManager = bootstrapper.GetComponent<WaveManager>();
             if (waveManager == null) waveManager = bootstrapper.gameObject.AddComponent<WaveManager>();
 
+            AllyManager allyManager = bootstrapper.GetComponent<AllyManager>();
+            if (allyManager == null) allyManager = bootstrapper.gameObject.AddComponent<AllyManager>();
+
+            GameObject[] allyVisuals =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/rich_citizzens_2.fbx"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/rich_citizzens_3.fbx"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/city_dwellers_2.fbx"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/peasant_2.fbx"),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Free Medieval 3D People Low Poly Pack/fbx/people_unity/peasant_3.fbx")
+            };
+            Texture2D allyTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                "Assets/Free Medieval 3D People Low Poly Pack/texture/people_texture_map.png");
+
+            AssignPrivateArray(allyManager, "_allyVisualPrefabs", allyVisuals);
+            AssignPrivateReference(allyManager, "_allyVisualTexture", allyTexture);
+
             AssignPrivateReference(playerActor, "_runStateController", runState);
             AssignPrivateReference(bootstrapper, "_playerStatsDefinition", playerStats);
             AssignPrivateReference(bootstrapper, "_startingWeaponDefinition", startingWeapon);
@@ -389,10 +428,13 @@ namespace GoldAndGore.Editor
             AssignPrivateReference(bootstrapper, "_playerActor", playerActor);
             AssignPrivateReference(bootstrapper, "_gamblingController", gamblingController);
             AssignPrivateReference(bootstrapper, "_waveManager", waveManager);
+            AssignPrivateReference(bootstrapper, "_allyManager", allyManager);
+            AssignPrivateArray(bootstrapper, "_allyVisualPrefabs", allyVisuals);
+            AssignPrivateReference(bootstrapper, "_allyVisualTexture", allyTexture);
             AssignPrivateArray(bootstrapper, "_enemySpawnPoints", spawnTransforms);
 
-            // Bake NavMeshSurface around the arena so NavMeshAgent enemies navigate around buildings, fences, and terrain
-            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(playerBasePos, forceRebuild: true);
+            // Bake NavMeshSurface centered around the village entrance courtyard
+            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(tableTargetPos, forceRebuild: true);
         }
 
         private static Vector3 SnapPositionToGround(Vector3 position, float heightOffset)

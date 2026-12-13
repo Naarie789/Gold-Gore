@@ -67,6 +67,7 @@
     <Compile Include="Assets\_Project\Scripts\Core\IRunStateProvider.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\RouletteGamblingService.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyDefinition.cs" />
+    <Compile Include="Assets\_Project\Scripts\Allies\AllyStatMirror.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\StatModifier.cs" />
     <Compile Include="Assets\_Project\Scripts\Waves\WaveManager.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\StatType.cs" />
@@ -76,6 +77,7 @@
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyActor.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\IntermissionGamblingMenuView.cs" />
     <Compile Include="Assets\_Project\Scripts\Settings\GameSettingsService.cs" />
+    <Compile Include="Assets\_Project\Scripts\Allies\AllyActor.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\SettingsMenuView.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\SaveLoadMenuView.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\WeaponDropService.cs" />
@@ -96,6 +98,7 @@
     <Compile Include="Assets\_Project\Scripts\Combat\DamageResult.cs" />
     <Compile Include="Assets\_Project\Scripts\Waves\WaveProgressionConfig.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\FirstPersonWeaponView.cs" />
+    <Compile Include="Assets\_Project\Scripts\Allies\AllyManager.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\GambleResult.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\EnemyPool.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\FirstPersonCameraController.cs" />

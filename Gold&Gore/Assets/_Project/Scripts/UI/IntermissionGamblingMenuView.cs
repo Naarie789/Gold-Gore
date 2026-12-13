@@ -1,3 +1,4 @@
+using GoldAndGore.Allies;
 using GoldAndGore.Core;
 using GoldAndGore.Gambling;
 using GoldAndGore.Presentation;
@@ -46,6 +47,12 @@ namespace GoldAndGore.UI
         [SerializeField]
         private Button _nextWaveButton;
 
+        [SerializeField]
+        private Button _engageAllyButton;
+
+        [SerializeField]
+        private Text _engageAllyButtonLabel;
+
         [Header("Wheel Animation Presentation")]
         [Tooltip("Duration of the visual wheel spin animation before revealing the already-determined authoritative outcome.")]
         [SerializeField]
@@ -61,6 +68,7 @@ namespace GoldAndGore.UI
         private RouletteGamblingController _gamblingController;
         private WaveManager _waveManager;
         private IRunStateProvider _runStateProvider;
+        private AllyManager _allyManager;
 
         private GambleResult _pendingPresentationResult;
         private EuropeanRoulettePocket _targetPocket;
@@ -107,13 +115,17 @@ namespace GoldAndGore.UI
             Button betGreenButton = null,
             Button nextWaveButton = null,
             RectTransform rouletteWheelDiscTransform = null,
-            Image rouletteWheelDiscImage = null)
+            Image rouletteWheelDiscImage = null,
+            AllyManager allyManager = null,
+            Button engageAllyButton = null,
+            Text engageAllyButtonLabel = null)
         {
             UnsubscribeEvents();
 
             _gamblingController = gamblingController;
             _waveManager = waveManager;
             _runStateProvider = runStateProvider;
+            _allyManager = allyManager;
 
             if (menuRootPanel != null) _menuRootPanel = menuRootPanel;
             if (_menuRootPanel == null) _menuRootPanel = gameObject;
@@ -127,6 +139,12 @@ namespace GoldAndGore.UI
             if (betBlackButton != null) _betBlackButton = betBlackButton;
             if (betGreenButton != null) _betGreenButton = betGreenButton;
             if (nextWaveButton != null) _nextWaveButton = nextWaveButton;
+            if (engageAllyButton != null) _engageAllyButton = engageAllyButton;
+            if (engageAllyButtonLabel != null) _engageAllyButtonLabel = engageAllyButtonLabel;
+            if (_engageAllyButtonLabel == null && _engageAllyButton != null)
+            {
+                _engageAllyButtonLabel = _engageAllyButton.GetComponentInChildren<Text>();
+            }
             if (rouletteWheelDiscTransform != null) _rouletteWheelDiscTransform = rouletteWheelDiscTransform;
             if (rouletteWheelDiscImage != null) _rouletteWheelDiscImage = rouletteWheelDiscImage;
 
@@ -144,6 +162,7 @@ namespace GoldAndGore.UI
             if (_betBlackButton != null) _betBlackButton.onClick.AddListener(OnBetBlackClicked);
             if (_betGreenButton != null) _betGreenButton.onClick.AddListener(OnBetGreenClicked);
             if (_nextWaveButton != null) _nextWaveButton.onClick.AddListener(OnNextWaveClicked);
+            if (_engageAllyButton != null) _engageAllyButton.onClick.AddListener(OnEngageAllyClicked);
 
             if (_runStateProvider != null)
             {
@@ -153,6 +172,12 @@ namespace GoldAndGore.UI
             if (_gamblingController != null && _gamblingController.Wallet != null)
             {
                 _gamblingController.Wallet.GoldChanged += OnGoldChanged;
+            }
+
+            if (_allyManager != null)
+            {
+                _allyManager.RecruitAvailabilityChanged += OnAllyAvailabilityChanged;
+                _allyManager.AlliesChanged += RefreshMenuState;
             }
 
             UpdateVisibility(_runStateProvider != null ? _runStateProvider.CurrentState : RunState.Playing);
@@ -284,6 +309,36 @@ namespace GoldAndGore.UI
             _waveManager?.StartNextWaveFromIntermission();
         }
 
+        public void OnEngageAllyClicked()
+        {
+            if (_isPlayingSpinAnimation || _allyManager == null)
+            {
+                return;
+            }
+
+            if (_allyManager.TryEngageNewAlly(out AllyActor recruited) && recruited != null)
+            {
+                GameAudioPresenter.Instance?.PlayRouletteWin(true);
+                if (_outcomeSummaryText != null)
+                {
+                    string weaponLabel = recruited.SyncedWeapon != null
+                        ? $"Lv.{recruited.SyncedWeapon.Level} {recruited.SyncedWeapon.DisplayName}"
+                        : "Synced Blade";
+                    _outcomeSummaryText.text =
+                        $"<color=#7AD45C><b>⚔ ALLY ENGAGED: {recruited.DisplayName.ToUpperInvariant()}! ⚔</b></color>\n" +
+                        $"Mirrors your stats &amp; wields <b>{weaponLabel}</b> — follows and protects you in battle!";
+                }
+            }
+            else if (_outcomeSummaryText != null)
+            {
+                int currentWave = _waveManager != null ? _waveManager.CurrentWaveNumber : 1;
+                int nextBossWave = _allyManager.GetNextBossWaveNumber(currentWave);
+                _outcomeSummaryText.text = $"Clear Boss Wave {nextBossWave} to engage a new sworn ally!";
+            }
+
+            RefreshMenuState();
+        }
+
         public void RefreshMenuState()
         {
             if (_headerText != null && _waveManager != null)
@@ -310,6 +365,30 @@ namespace GoldAndGore.UI
             if (_betBlackButton != null) _betBlackButton.interactable = canBet;
             if (_betGreenButton != null) _betGreenButton.interactable = canBet;
             if (_nextWaveButton != null) _nextWaveButton.interactable = !locked;
+
+            if (_engageAllyButton != null)
+            {
+                bool canRecruit = !locked && _allyManager != null && _allyManager.CanRecruitAllyNow;
+                _engageAllyButton.interactable = canRecruit;
+
+                if (_engageAllyButtonLabel != null && _allyManager != null)
+                {
+                    if (_allyManager.AvailableRecruitTokens > 0 && _allyManager.ActiveAllyCount < _allyManager.MaxAllies)
+                    {
+                        _engageAllyButtonLabel.text = $"⚔ ENGAGE ALLY ({_allyManager.AvailableRecruitTokens})";
+                    }
+                    else if (_allyManager.ActiveAllyCount >= _allyManager.MaxAllies)
+                    {
+                        _engageAllyButtonLabel.text = $"ALLIES FULL ({_allyManager.ActiveAllyCount})";
+                    }
+                    else
+                    {
+                        int currentWave = _waveManager != null ? _waveManager.CurrentWaveNumber : 0;
+                        int nextBoss = _allyManager.GetNextBossWaveNumber(currentWave);
+                        _engageAllyButtonLabel.text = $"ALLIES: {_allyManager.ActiveAllyCount}\n(BOSS W{nextBoss})";
+                    }
+                }
+            }
         }
 
         private void DisplayAuthoritativeResult(GambleResult result)
@@ -427,7 +506,16 @@ namespace GoldAndGore.UI
             {
                 if (_outcomeSummaryText != null)
                 {
-                    _outcomeSummaryText.text = "Wager your gold on <b>Red (+100%)</b>, <b>Black (+100%)</b>, or <b>Green Zero (+500%)</b>, visit the Armory, or march into the next wave.";
+                    if (_allyManager != null && _allyManager.CanRecruitAllyNow)
+                    {
+                        _outcomeSummaryText.text =
+                            "<color=#7AD45C><b>✦ BOSS SLAIN — NEW SWORN ALLY READY TO ENGAGE! ✦</b></color>\n" +
+                            "Click <b>ENGAGE ALLY</b> to recruit a companion matching your stats &amp; weapon, or spin the Wheel!";
+                    }
+                    else
+                    {
+                        _outcomeSummaryText.text = "Wager your gold on <b>Red (+100%)</b>, <b>Black (+100%)</b>, or <b>Green Zero (+500%)</b>, visit the Armory, or march into the next wave.";
+                    }
                 }
 
                 RefreshMenuState();
@@ -447,12 +535,18 @@ namespace GoldAndGore.UI
             }
         }
 
+        private void OnAllyAvailabilityChanged(int availableTokens)
+        {
+            RefreshMenuState();
+        }
+
         private void UnsubscribeEvents()
         {
             if (_betRedButton != null) _betRedButton.onClick.RemoveListener(OnBetRedClicked);
             if (_betBlackButton != null) _betBlackButton.onClick.RemoveListener(OnBetBlackClicked);
             if (_betGreenButton != null) _betGreenButton.onClick.RemoveListener(OnBetGreenClicked);
             if (_nextWaveButton != null) _nextWaveButton.onClick.RemoveListener(OnNextWaveClicked);
+            if (_engageAllyButton != null) _engageAllyButton.onClick.RemoveListener(OnEngageAllyClicked);
 
             if (_runStateProvider != null)
             {
@@ -462,6 +556,12 @@ namespace GoldAndGore.UI
             if (_gamblingController != null && _gamblingController.Wallet != null)
             {
                 _gamblingController.Wallet.GoldChanged -= OnGoldChanged;
+            }
+
+            if (_allyManager != null)
+            {
+                _allyManager.RecruitAvailabilityChanged -= OnAllyAvailabilityChanged;
+                _allyManager.AlliesChanged -= RefreshMenuState;
             }
         }
     }

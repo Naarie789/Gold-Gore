@@ -1,4 +1,5 @@
 using System;
+using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Gambling;
@@ -49,7 +50,8 @@ namespace GoldAndGore.UI
             Func<int, bool> onSaveToSlotRequested,
             Action onSkipIntroRequested,
             Action onReturnToMainMenuRequested,
-            Action onQuitRequested)
+            Action onQuitRequested,
+            AllyManager allyManager = null)
         {
             if (UnityEngine.Object.FindAnyObjectByType<EventSystem>() == null)
             {
@@ -129,6 +131,11 @@ namespace GoldAndGore.UI
 
             GameObject goldBadge = MedievalUiTheme.CreateGildedPanel("GoldPurseBadge", topLeftPanel.transform, new Vector2(0.055f, 0.09f), new Vector2(0.945f, 0.48f));
             Text goldText = MedievalUiTheme.CreateStyledText("GoldText", goldBadge.transform, "GOLD: 0", 22, TextAnchor.MiddleCenter, MedievalUiTheme.BrightCoinGold, addOutline: true);
+
+            // Below Top-Left: Sworn Allies Status Plaque (shown once an ally is engaged after a Boss Wave)
+            GameObject alliesStatusPanel = MedievalUiTheme.CreateIronPanel("AlliesStatusPlaque", combatHudGroup.transform, new Vector2(0.014f, 0.742f), new Vector2(0.265f, 0.824f));
+            Text alliesStatusText = MedievalUiTheme.CreateStyledText("AlliesStatusText", alliesStatusPanel.transform, "⚔ SWORN ALLIES: 0", 16, TextAnchor.MiddleCenter, MedievalUiTheme.ParchmentCream, new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), addOutline: true);
+            alliesStatusPanel.SetActive(false);
 
             // Top-Right: Blood-Iron Wave & Remaining Foes Plaque
             GameObject topRightPanel = MedievalUiTheme.CreateIronPanel("TopRightWavesPlaque", combatHudGroup.transform, new Vector2(0.735f, 0.835f), new Vector2(0.986f, 0.982f));
@@ -222,11 +229,14 @@ namespace GoldAndGore.UI
             Button blackBtn = MedievalUiTheme.CreateMedievalButton("BetBlackButton", intermissionPanel.transform, "<b>BET BLACK</b>\n+100% STAT (18/37)", new Color(0.20f, 0.18f, 0.18f, 1f), new Vector2(0.36f, 0.145f), new Vector2(0.64f, 0.27f), 18);
             Button greenBtn = MedievalUiTheme.CreateMedievalButton("BetGreenButton", intermissionPanel.transform, "<b>BET GREEN ZERO</b>\n+500% STAT (1/37)", new Color(0.14f, 0.50f, 0.20f, 1f), new Vector2(0.655f, 0.145f), new Vector2(0.94f, 0.27f), 18, MedievalUiTheme.BrightCoinGold);
 
-            Button armoryBtn = MedievalUiTheme.CreateMedievalButton("OpenArmoryButton", intermissionPanel.transform, "ARMORY (1)", new Color(0.38f, 0.27f, 0.16f, 1f), new Vector2(0.06f, 0.045f), new Vector2(0.32f, 0.13f), 18, MedievalUiTheme.BrightCoinGold);
+            Button armoryBtn = MedievalUiTheme.CreateMedievalButton("OpenArmoryButton", intermissionPanel.transform, "ARMORY (1)", new Color(0.38f, 0.27f, 0.16f, 1f), new Vector2(0.045f, 0.045f), new Vector2(0.24f, 0.13f), 17, MedievalUiTheme.BrightCoinGold);
             bundle.ArmoryButtonLabel = armoryBtn.GetComponentInChildren<Text>();
 
-            Button intermissionSaveBtn = MedievalUiTheme.CreateMedievalButton("IntermissionSaveButton", intermissionPanel.transform, "SAVE RUN", new Color(0.30f, 0.36f, 0.20f, 1f), new Vector2(0.335f, 0.045f), new Vector2(0.54f, 0.13f), 18);
-            Button nextWaveBtn = MedievalUiTheme.CreateMedievalButton("NextWaveButton", intermissionPanel.transform, "⚔  MARCH TO NEXT WAVE  ⚔", new Color(0.76f, 0.54f, 0.14f, 1f), new Vector2(0.555f, 0.045f), new Vector2(0.94f, 0.13f), 19, MedievalUiTheme.ParchmentCream);
+            Button engageAllyBtn = MedievalUiTheme.CreateMedievalButton("EngageAllyButton", intermissionPanel.transform, "ALLIES: 0\n(BOSS W10)", new Color(0.16f, 0.44f, 0.28f, 1f), new Vector2(0.25f, 0.045f), new Vector2(0.50f, 0.13f), 16, MedievalUiTheme.BrightCoinGold);
+            Text engageAllyBtnLabel = engageAllyBtn.GetComponentInChildren<Text>();
+
+            Button intermissionSaveBtn = MedievalUiTheme.CreateMedievalButton("IntermissionSaveButton", intermissionPanel.transform, "SAVE RUN", new Color(0.30f, 0.36f, 0.20f, 1f), new Vector2(0.51f, 0.045f), new Vector2(0.675f, 0.13f), 17);
+            Button nextWaveBtn = MedievalUiTheme.CreateMedievalButton("NextWaveButton", intermissionPanel.transform, "⚔ NEXT WAVE ⚔", new Color(0.76f, 0.54f, 0.14f, 1f), new Vector2(0.685f, 0.045f), new Vector2(0.955f, 0.13f), 18, MedievalUiTheme.ParchmentCream);
 
             // =========================================================================
             // 2b. INTERMISSION ARMORY DRAWER
@@ -403,7 +413,10 @@ namespace GoldAndGore.UI
                 interactPromptRoot: interactPrompt,
                 interactPromptText: interactPromptText,
                 combatHudGroupRoot: combatHudGroup,
-                playerActor: playerActor);
+                playerActor: playerActor,
+                allyManager: allyManager,
+                alliesStatusPanelRoot: alliesStatusPanel,
+                alliesStatusText: alliesStatusText);
 
             bundle.IntermissionArmoryView.Bind(
                 inventory: weaponInventory,
@@ -435,7 +448,10 @@ namespace GoldAndGore.UI
                 betGreenButton: greenBtn,
                 nextWaveButton: nextWaveBtn,
                 rouletteWheelDiscTransform: wheelDiscRt,
-                rouletteWheelDiscImage: wheelDiscImage);
+                rouletteWheelDiscImage: wheelDiscImage,
+                allyManager: allyManager,
+                engageAllyButton: engageAllyBtn,
+                engageAllyButtonLabel: engageAllyBtnLabel);
 
             bundle.RunEndOverlayView.Bind(
                 runStateController: runStateController,

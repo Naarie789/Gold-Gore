@@ -51,13 +51,17 @@ namespace GoldAndGore.Presentation
         [SerializeField] private AudioClip _uiClickClip;
         [SerializeField] private AudioClip _saveChimeClip;
         [SerializeField] private AudioClip _arenaAmbienceClip;
+        [SerializeField] private AudioClip _rainAmbienceClip;
+        [SerializeField] private AudioClip _thunderRumbleClip;
 
         private AudioSource _sfx2DSource;
         private AudioSource _ui2DSource;
         private AudioSource _ambienceSource;
+        private AudioSource _weatherRainSource;
         private AudioSource[] _spatialPool;
         private int _nextSpatialIndex;
         private float _ambienceIntensityScale = 1f;
+        private float _weatherRainIntensity01;
         private bool _isInitialized;
 
         public float MasterVolume => _masterVolume;
@@ -101,6 +105,7 @@ namespace GoldAndGore.Presentation
 
             _ui2DSource = CreateChildAudioSource("AudioChannel_UI", spatialBlend: 0f, loop: false);
             _ambienceSource = CreateChildAudioSource("AudioChannel_Ambience", spatialBlend: 0f, loop: true);
+            _weatherRainSource = CreateChildAudioSource("AudioChannel_WeatherRain", spatialBlend: 0f, loop: true);
 
             _spatialPool = new AudioSource[SpatialPoolSize];
             for (int i = 0; i < SpatialPoolSize; i++)
@@ -127,6 +132,13 @@ namespace GoldAndGore.Presentation
                     _ambienceSource.volume = ComputeAmbienceGain();
                     _ambienceSource.Play();
                 }
+
+                if (_weatherRainSource != null && _rainAmbienceClip != null)
+                {
+                    _weatherRainSource.clip = _rainAmbienceClip;
+                    _weatherRainSource.volume = 0f;
+                    _weatherRainSource.Play();
+                }
             }
 
             _isInitialized = true;
@@ -148,6 +160,11 @@ namespace GoldAndGore.Presentation
             {
                 _ambienceSource.volume = ComputeAmbienceGain();
             }
+
+            if (_weatherRainSource != null)
+            {
+                _weatherRainSource.volume = ComputeWeatherRainGain();
+            }
         }
 
         public void SetAmbienceIntensity(float intensityScale)
@@ -157,6 +174,20 @@ namespace GoldAndGore.Presentation
             {
                 _ambienceSource.volume = ComputeAmbienceGain();
             }
+        }
+
+        public void SetWeatherRainIntensity(float intensity01)
+        {
+            _weatherRainIntensity01 = Mathf.Clamp01(intensity01);
+            if (_weatherRainSource != null)
+            {
+                _weatherRainSource.volume = ComputeWeatherRainGain();
+            }
+        }
+
+        public void PlayThunderRumble(float volumeScale = 1f)
+        {
+            PlaySfx2D(_thunderRumbleClip, Mathf.Clamp01(0.68f * volumeScale), UnityEngine.Random.Range(0.86f, 1.06f));
         }
 
         // Gameplay SFX (2D + optional 3D spatial overload)
@@ -185,6 +216,11 @@ namespace GoldAndGore.Presentation
         private float ComputeAmbienceGain()
         {
             return Mathf.Clamp01(_masterVolume * _ambienceVolume * 0.28f * _ambienceIntensityScale);
+        }
+
+        private float ComputeWeatherRainGain()
+        {
+            return Mathf.Clamp01(_masterVolume * _ambienceVolume * 0.34f * _weatherRainIntensity01);
         }
 
         private void PlaySfx2D(AudioClip clip, float volumeScale, float pitch)
@@ -273,6 +309,8 @@ namespace GoldAndGore.Presentation
             if (_uiClickClip == null) _uiClickClip = SynthesizeUiClick("SFX_UiClick");
             if (_saveChimeClip == null) _saveChimeClip = SynthesizeChime("SFX_SaveChime", new[] { 440f, 554.37f, 659.25f }, 0.42f);
             if (_arenaAmbienceClip == null) _arenaAmbienceClip = SynthesizeDarkArenaAmbience("AMB_SlavicArenaDrone");
+            if (_rainAmbienceClip == null) _rainAmbienceClip = SynthesizeRainAmbience("AMB_SlavicaRainLoop");
+            if (_thunderRumbleClip == null) _thunderRumbleClip = SynthesizeThunderRumble("SFX_DistantThunder");
         }
 
         private static AudioClip SynthesizeUiClick(string name)
@@ -530,6 +568,56 @@ namespace GoldAndGore.Presentation
                     0.20f * Mathf.Sin(2f * Mathf.PI * (f0 * 3f) * timeSec);
 
                 data[i] = Mathf.Clamp(horn * env, -1f, 1f);
+            }
+
+            return CreateClip(name, data);
+        }
+
+        private static AudioClip SynthesizeRainAmbience(string name)
+        {
+            const float duration = 2.4f;
+            int samples = Mathf.RoundToInt(SampleRate * duration);
+            float[] data = new float[samples];
+            var rng = new System.Random(7331);
+            float lp = 0f;
+            float hp = 0f;
+
+            for (int i = 0; i < samples; i++)
+            {
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                // Soft band-passed rain patter with seamless crossfade envelope at loop edges
+                lp += (white - lp) * 0.16f;
+                hp += (lp - hp) * 0.03f;
+                float filtered = (lp - hp) * 0.55f;
+
+                float t = i / (float)samples;
+                float swell = 0.88f + (0.12f * Mathf.Sin(2f * Mathf.PI * t));
+                data[i] = Mathf.Clamp(filtered * swell, -1f, 1f);
+            }
+
+            return CreateClip(name, data);
+        }
+
+        private static AudioClip SynthesizeThunderRumble(string name)
+        {
+            const float duration = 2.1f;
+            int samples = Mathf.RoundToInt(SampleRate * duration);
+            float[] data = new float[samples];
+            var rng = new System.Random(9001);
+            float lp = 0f;
+
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)samples;
+                float timeSec = i / (float)SampleRate;
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp += (white - lp) * 0.025f;
+
+                float attack = Mathf.Clamp01(t * 10f);
+                float decay = Mathf.Exp(-t * 2.1f);
+                float subBass = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(58f, 34f, t) * timeSec) * 0.35f;
+                float crack = Mathf.Exp(-t * 14f) * white * 0.25f;
+                data[i] = Mathf.Clamp(((lp * 2.6f) + subBass + crack) * attack * decay, -1f, 1f);
             }
 
             return CreateClip(name, data);

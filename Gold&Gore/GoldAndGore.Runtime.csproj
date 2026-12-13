@@ -55,6 +55,7 @@
   <ItemGroup>
     <Compile Include="Assets\_Project\Scripts\Presentation\FloatingDamageNumberSpawner.cs" />
     <Compile Include="Assets\_Project\Scripts\Player\PlayerMovementController.cs" />
+    <Compile Include="Assets\_Project\Scripts\Enemies\AI\EnemyCombatDirector.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\GamblingConfig.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\WeaponDropConfig.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\IntermissionArmoryView.cs" />
@@ -108,12 +109,15 @@
     <Compile Include="Assets\_Project\Scripts\Presentation\ArenaAtmosphereController.cs" />
     <Compile Include="Assets\_Project\Scripts\Gambling\RouletteColour.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\MainMenuSceneController.cs" />
+    <Compile Include="Assets\_Project\Scripts\Enemies\AI\EnemyThreatTable.cs" />
     <Compile Include="Assets\_Project\Scripts\UI\MainMenuView.cs" />
     <Compile Include="Assets\_Project\Scripts\Enemies\ArenaNavMeshBuilder.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\IDamageable.cs" />
     <Compile Include="Assets\_Project\Scripts\Stats\HealthComponent.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\GameSessionManager.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\MeleeWeaponController.cs" />
+    <Compile Include="Assets\_Project\Scripts\Enemies\AI\EnemyUtilityBrain.cs" />
+    <Compile Include="Assets\_Project\Scripts\Presentation\ArenaWeatherController.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\WeaponInstance.cs" />
     <Compile Include="Assets\_Project\Scripts\Combat\DamageCalculator.cs" />
     <Compile Include="Assets\_Project\Scripts\Core\RunState.cs" />

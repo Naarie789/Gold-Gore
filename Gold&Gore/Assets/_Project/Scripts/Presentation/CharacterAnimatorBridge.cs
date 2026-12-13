@@ -356,7 +356,10 @@ namespace GoldAndGore.Presentation
 
             if (_enemyActor != null)
             {
-                if (_enemyActor.CurrentState == EnemyAIState.Move && _enemyActor.Stats != null)
+                if ((_enemyActor.CurrentState == EnemyAIState.Move ||
+                     _enemyActor.CurrentState == EnemyAIState.StrafeWait ||
+                     _enemyActor.CurrentState == EnemyAIState.SpecialActive) &&
+                    _enemyActor.Stats != null)
                 {
                     return _enemyActor.Stats.GetValue(StatType.MovementSpeed);
                 }
@@ -419,7 +422,8 @@ namespace GoldAndGore.Presentation
             }
 
             bool isPlayerDashing = _playerMovement != null && _playerMovement.IsDashing;
-            bool isPlayerParrying = _weaponController != null && _weaponController.IsParrying;
+            bool isPlayerParrying = (_weaponController != null && _weaponController.IsParrying) ||
+                                    (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.Guard);
             bool isEnemyStunned = _enemyActor != null && _enemyActor.CurrentState == EnemyAIState.Stunned;
 
             // 1. Leg & Knee Stride Directions (in character root space: +X right, +Y up, +Z forward)
@@ -455,11 +459,11 @@ namespace GoldAndGore.Presentation
             Vector3 targetLowerArmRDir = new Vector3(0.14f, -0.32f, 0.93f).normalized;
             float targetSpineYaw = isMoving ? (-sinPhase * 5f) : 0f;
 
-            bool isAttackWindup = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackWindup) ||
+            bool isAttackWindup = (_enemyActor != null && (_enemyActor.CurrentState == EnemyAIState.AttackWindup || _enemyActor.CurrentState == EnemyAIState.SpecialWindup)) ||
                                   (_allyActor != null && _allyActor.CurrentState == AllyAIState.AttackWindup) ||
                                   (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Windup);
 
-            bool isAttackActive = (_enemyActor != null && _enemyActor.CurrentState == EnemyAIState.AttackActive) ||
+            bool isAttackActive = (_enemyActor != null && (_enemyActor.CurrentState == EnemyAIState.AttackActive || _enemyActor.CurrentState == EnemyAIState.SpecialActive)) ||
                                   (_allyActor != null && _allyActor.CurrentState == AllyAIState.AttackActive) ||
                                   (_weaponController != null && _weaponController.CurrentPhase == MeleeAttackPhase.Active);
 

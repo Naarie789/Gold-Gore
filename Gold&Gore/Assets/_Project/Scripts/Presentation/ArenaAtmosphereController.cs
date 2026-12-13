@@ -45,6 +45,11 @@ namespace GoldAndGore.Presentation
         private Color _targetAmbientEquator;
         private Color _targetAmbientGround;
         private float _targetTableLightIntensity;
+        private float _weatherSunIntensityMult = 1f;
+        private Color _weatherFogTint = Color.white;
+        private float _weatherFogTintWeight;
+        private float _weatherFogEndMult = 1f;
+        private float _weatherLightningFlashBoost;
         private bool _isBossAtmosphere;
         private bool _isInitialized;
 
@@ -107,14 +112,36 @@ namespace GoldAndGore.Presentation
             _isInitialized = true;
         }
 
+        public void SetWeatherModifiers(
+            float sunIntensityMultiplier,
+            Color fogTint,
+            float fogTintWeight,
+            float fogEndMultiplier,
+            float lightningFlashBoost)
+        {
+            _weatherSunIntensityMult = Mathf.Clamp(sunIntensityMultiplier, 0.55f, 1.25f);
+            _weatherFogTint = fogTint;
+            _weatherFogTintWeight = Mathf.Clamp01(fogTintWeight);
+            _weatherFogEndMult = Mathf.Clamp(fogEndMultiplier, 0.55f, 1.2f);
+            _weatherLightningFlashBoost = Mathf.Max(0f, lightningFlashBoost);
+        }
+
         public void TickAtmosphere(float deltaTime)
         {
             float blend = deltaTime > 0f ? Mathf.Clamp01(deltaTime * 2.2f) : 1f;
 
+            float effectiveSunIntensity = (_targetSunIntensity * _weatherSunIntensityMult) + _weatherLightningFlashBoost;
+            Color effectiveSunColor = _weatherLightningFlashBoost > 0.05f
+                ? Color.Lerp(_targetSunColor, new Color(0.88f, 0.94f, 1.0f, 1f), Mathf.Clamp01(_weatherLightningFlashBoost * 0.7f))
+                : _targetSunColor;
+
+            Color effectiveFogColor = Color.Lerp(_targetFogColor, _weatherFogTint, _weatherFogTintWeight);
+            float effectiveFogEnd = _targetFogEnd * _weatherFogEndMult;
+
             if (_sunLight != null)
             {
-                _sunLight.color = Color.Lerp(_sunLight.color, _targetSunColor, blend);
-                _sunLight.intensity = Mathf.Lerp(_sunLight.intensity, _targetSunIntensity, blend);
+                _sunLight.color = Color.Lerp(_sunLight.color, effectiveSunColor, _weatherLightningFlashBoost > 0.05f ? 0.85f : blend);
+                _sunLight.intensity = Mathf.Lerp(_sunLight.intensity, effectiveSunIntensity, _weatherLightningFlashBoost > 0.05f ? 0.85f : blend);
                 if (_sunLight.shadowStrength > MaxReadableSunShadowStrength)
                 {
                     _sunLight.shadowStrength = MaxReadableSunShadowStrength;
@@ -124,14 +151,14 @@ namespace GoldAndGore.Presentation
             if (_shadowFillLight != null)
             {
                 _shadowFillLight.color = Color.Lerp(_shadowFillLight.color, _targetFillColor, blend);
-                _shadowFillLight.intensity = Mathf.Lerp(_shadowFillLight.intensity, _targetFillIntensity, blend);
+                _shadowFillLight.intensity = Mathf.Lerp(_shadowFillLight.intensity, _targetFillIntensity + (_weatherLightningFlashBoost * 0.35f), blend);
             }
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, _targetFogColor, blend);
+            RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, effectiveFogColor, blend);
             RenderSettings.fogStartDistance = Mathf.Lerp(RenderSettings.fogStartDistance, _targetFogStart, blend);
-            RenderSettings.fogEndDistance = Mathf.Lerp(RenderSettings.fogEndDistance, _targetFogEnd, blend);
+            RenderSettings.fogEndDistance = Mathf.Lerp(RenderSettings.fogEndDistance, effectiveFogEnd, blend);
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = Color.Lerp(RenderSettings.ambientSkyColor, _targetAmbientSky, blend);

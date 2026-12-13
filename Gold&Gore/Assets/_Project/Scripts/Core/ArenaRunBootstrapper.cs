@@ -4,6 +4,7 @@ using GoldAndGore.Allies;
 using GoldAndGore.Combat;
 using GoldAndGore.Economy;
 using GoldAndGore.Enemies;
+using GoldAndGore.Enemies.AI;
 using GoldAndGore.Gambling;
 using GoldAndGore.Persistence;
 using GoldAndGore.Player;
@@ -35,10 +36,17 @@ namespace GoldAndGore.Core
         public static readonly Vector3 DefaultVillageEntrancePosition = new Vector3(-1.5f, 0f, -8.0f);
 
         /// <summary>
-        /// Wall-free center of the Slavica village entrance courtyard in front of the cobble stairs,
-        /// replacing the legacy (0, 0, 4.5) position that intersected EA03_Fence_Wall_01d_PRE (13).
+        /// Open outdoor village entrance courtyard focal point in front of the cobble stairs
+        /// (used for player orientation, outdoor war bell, and cinematic camera framing).
         /// </summary>
-        public static readonly Vector3 DefaultGamblingTablePosition = new Vector3(5.0f, 0f, -8.0f);
+        public static readonly Vector3 DefaultVillageCourtyardFocalPosition = new Vector3(4.5f, 0f, -8.0f);
+
+        /// <summary>
+        /// Indoor ground-floor position inside the Slavica Guild/Tavern Hall
+        /// (EA03_Town_Building_Administrative _01a_PRE / EA_Room_Int_LivingRoom_Comp_7x7_01b_PRE),
+        /// ~2.3m inside the open West entrance doorway off the cobble road, clear of all crates, stools, and walls.
+        /// </summary>
+        public static readonly Vector3 DefaultGamblingTablePosition = new Vector3(22.5f, 0.72f, -25.2f);
 
         /// <summary>
         /// Open village lane/courtyard enemy spawn points around the Slavica entrance and upper plaza.
@@ -94,6 +102,8 @@ namespace GoldAndGore.Core
         private SaveLoadMenuView _saveLoadMenuView;
         private CinematicCameraController _cinematicCamera;
         private ArenaAtmosphereController _atmosphereController;
+        private ArenaWeatherController _weatherController;
+        private EnemyCombatDirector _combatDirector;
         private PlayerInteractionController _interactionController;
         private PlayerWeaponInventory _weaponInventory;
         private WeaponDropService _weaponDropService;
@@ -120,6 +130,8 @@ namespace GoldAndGore.Core
         public SaveLoadMenuView SaveLoadMenuView => _saveLoadMenuView;
         public CinematicCameraController CinematicCamera => _cinematicCamera;
         public ArenaAtmosphereController AtmosphereController => _atmosphereController;
+        public ArenaWeatherController WeatherController => _weatherController;
+        public EnemyCombatDirector CombatDirector => _combatDirector;
         public PlayerInteractionController InteractionController => _interactionController;
         public PlayerWeaponInventory WeaponInventory => _weaponInventory;
         public WeaponDropService WeaponDropService => _weaponDropService;
@@ -249,7 +261,17 @@ namespace GoldAndGore.Core
                 SnapTransformToWalkableGround(_playerActor.transform, 0.05f);
             }
 
-            if (gamblingTableTransform != null)
+            if (hasSlavicaMap && _applyVillageEntranceLayout)
+            {
+                // Face East down the village entrance lane into the sunlit courtyard
+                Vector3 toCourtyard = DefaultVillageCourtyardFocalPosition - _playerActor.transform.position;
+                toCourtyard.y = 0f;
+                if (toCourtyard.sqrMagnitude > 0.25f)
+                {
+                    _playerActor.transform.rotation = Quaternion.LookRotation(toCourtyard.normalized, Vector3.up);
+                }
+            }
+            else if (gamblingTableTransform != null)
             {
                 Vector3 toTable = gamblingTableTransform.position - _playerActor.transform.position;
                 toTable.y = 0f;
@@ -263,7 +285,7 @@ namespace GoldAndGore.Core
             _initialPlayerRotation = _playerActor.transform.rotation;
 
             Vector3 navMeshCenter = hasSlavicaMap && _applyVillageEntranceLayout
-                ? DefaultGamblingTablePosition
+                ? new Vector3(10f, 0f, -14f)
                 : _initialPlayerPosition;
             ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(navMeshCenter, forceRebuild: false);
 
@@ -291,6 +313,9 @@ namespace GoldAndGore.Core
                 configOverride: _gamblingConfig,
                 waveNumberProvider: () => _waveManager != null ? _waveManager.CurrentWaveNumber : 1);
 
+            _combatDirector = GetComponent<EnemyCombatDirector>() ?? gameObject.AddComponent<EnemyCombatDirector>();
+            _combatDirector.Initialize(_playerActor.transform, _playerActor.Health);
+
             _waveManager.Initialize(
                 config: _waveProgressionConfig,
                 playerTransform: _playerActor.transform,
@@ -299,7 +324,8 @@ namespace GoldAndGore.Core
                 runStateController: _runStateController,
                 randomSource: randomSource,
                 fallbackEnemyDefinition: _fallbackEnemyDefinition,
-                spawnPoints: _enemySpawnPoints);
+                spawnPoints: _enemySpawnPoints,
+                combatDirector: _combatDirector);
 
             _weaponInventory = new PlayerWeaponInventory(
                 weaponController: _playerActor.WeaponController,
@@ -326,17 +352,24 @@ namespace GoldAndGore.Core
                 randomSource: randomSource,
                 visualPrefabsOverride: _allyVisualPrefabs,
                 visualTextureOverride: _allyVisualTexture);
+            _combatDirector.SetAllyManager(_allyManager);
 
             // Presentation & World Immersion Systems (Skills 14, 22, 23, 36)
-            Vector3 tablePos = gamblingTableTransform != null
-                ? gamblingTableTransform.position
-                : _initialPlayerPosition + (_initialPlayerRotation * Vector3.forward * 4.5f);
+            // Keep outdoor cinematic camera framing centered on the open village courtyard when the table is indoors
+            Vector3 cinematicFocalPos = (hasSlavicaMap && _applyVillageEntranceLayout)
+                ? DefaultVillageCourtyardFocalPosition
+                : (gamblingTableTransform != null
+                    ? gamblingTableTransform.position
+                    : _initialPlayerPosition + (_initialPlayerRotation * Vector3.forward * 4.5f));
 
             _cinematicCamera = GetComponent<CinematicCameraController>() ?? gameObject.AddComponent<CinematicCameraController>();
-            _cinematicCamera.Initialize(_playerActor.CameraController, _initialPlayerPosition, tablePos);
+            _cinematicCamera.Initialize(_playerActor.CameraController, _initialPlayerPosition, cinematicFocalPos);
 
             _atmosphereController = GetComponent<ArenaAtmosphereController>() ?? gameObject.AddComponent<ArenaAtmosphereController>();
             _atmosphereController.Initialize(_runStateController, _waveManager, gamblingTableTransform, _playerActor.transform);
+
+            _weatherController = GetComponent<ArenaWeatherController>() ?? gameObject.AddComponent<ArenaWeatherController>();
+            _weatherController.Initialize(_runStateController, _waveManager, _atmosphereController, _playerActor.transform, _combatDirector);
 
             _interactionController = _playerActor.GetComponent<PlayerInteractionController>() ?? _playerActor.gameObject.AddComponent<PlayerInteractionController>();
             _interactionController.Initialize(_playerActor.CameraController != null ? _playerActor.CameraController.CameraPivot : _playerActor.transform);
@@ -736,6 +769,8 @@ namespace GoldAndGore.Core
             _gamblingController.GamblingService.ResetRun();
             _weaponInventory?.ResetToStarter(_startingWeaponDefinition);
             _allyManager?.ResetRun();
+            _combatDirector?.ResetForNewWave(1);
+            _weatherController?.SetWeather(ArenaWeatherType.ClearMist, immediate: true);
             _intermissionArmoryView?.CloseArmory();
             _intermissionArmoryView?.RefreshArmoryList();
             RefreshArmoryButtonLabel();
@@ -1001,11 +1036,13 @@ namespace GoldAndGore.Core
                 tableInteract.Interacted += OnCourtyardPropInteracted;
             }
 
-            // Create a handcrafted low-poly medieval Blood-Oath War Bell post cleanly in the open courtyard near the table
+            // Create a handcrafted low-poly medieval Blood-Oath War Bell post cleanly in the outdoor entrance courtyard
             if (gamblingTable != null && GameObject.Find("Arena_BloodOathBell") == null)
             {
                 var bellRoot = new GameObject("Arena_BloodOathBell");
-                Vector3 desiredBellPos = gamblingTable.position + new Vector3(2.8f, 0f, 1.2f);
+                Vector3 desiredBellPos = HasSlavicaMapEnvironment() && _applyVillageEntranceLayout
+                    ? DefaultVillageCourtyardFocalPosition + new Vector3(1.8f, 0f, 1.2f)
+                    : gamblingTable.position + new Vector3(2.8f, 0f, 1.2f);
                 bellRoot.transform.position = FindClearGroundPosition(desiredBellPos, 0f, clearanceRadius: 0.7f, ignoredRoot: gamblingTable.root);
 
                 Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
@@ -1062,14 +1099,14 @@ namespace GoldAndGore.Core
             {
                 tableProp.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
 
-                // Relocate out of the legacy (0, 0, 4.5) wall position into the open Slavica village entrance courtyard
+                // Relocate indoors into the Slavica Guild/Tavern Hall ground floor, using a low-ceiling raycast
+                // so the table lands flush on the wooden indoor floor and NEVER floats on a roof or entrance archway.
                 if (applyVillageEntranceLayout && hasMapEnvironment)
                 {
-                    tableProp.transform.position = FindClearGroundPosition(
-                        DefaultGamblingTablePosition,
-                        heightOffset: 0f,
-                        clearanceRadius: 1.05f,
-                        ignoredRoot: tableProp.transform.root);
+                    Vector3 indoorAnchor = ResolveIndoorGamblingTableAnchor();
+                    tableProp.transform.position = indoorAnchor;
+                    tableProp.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
+                    SnapPropBottomFlushToIndoorFloor(tableProp.transform, indoorAnchor);
                 }
                 else
                 {
@@ -1080,13 +1117,124 @@ namespace GoldAndGore.Core
                 if (diceProp != null)
                 {
                     diceProp.transform.localScale = new Vector3(0.18f, 0.18f, 0.18f);
-                    diceProp.transform.position = tableProp.transform.position + new Vector3(0.18f, 0.42f, -0.12f);
+                    PlaceDiceFlushOnTableTop(diceProp.transform, tableProp.transform);
                 }
 
                 return tableProp.transform;
             }
 
             return null;
+        }
+
+        public static Vector3 ResolveIndoorGamblingTableAnchor()
+        {
+            // Anchor dynamically inside the ground-floor tavern living hall if present in the scene
+            GameObject livingHall = GameObject.Find("EA_Room_Int_LivingRoom_Comp_7x7_01b_PRE");
+            if (livingHall != null)
+            {
+                // Offset into the wide open front-west floor space inside the West doorway (clear of crates & stools)
+                return livingHall.transform.position + new Vector3(-2.34f, 0.24f, 2.40f);
+            }
+
+            return DefaultGamblingTablePosition;
+        }
+
+        public static void SnapPropBottomFlushToIndoorFloor(Transform prop, Vector3 indoorAnchor)
+        {
+            if (prop == null)
+            {
+                return;
+            }
+
+            // Raycast strictly from INSIDE the room (~1.5m above floor, well below the ~3.5m roof/ceiling!)
+            float floorY = indoorAnchor.y;
+            Vector3 rayOrigin = new Vector3(indoorAnchor.x, indoorAnchor.y + 1.5f, indoorAnchor.z);
+            RaycastHit[] hits = Physics.RaycastAll(rayOrigin, Vector3.down, 4.5f, ~0, QueryTriggerInteraction.Ignore);
+
+            float bestFloorY = float.MinValue;
+            bool foundFloor = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                RaycastHit hit = hits[i];
+                if (hit.collider == null || hit.collider.transform.root == prop.root)
+                {
+                    continue;
+                }
+
+                if (hit.normal.y < 0.65f)
+                {
+                    continue;
+                }
+
+                // Prefer the highest walkable indoor floor beneath the ceiling probe
+                if (hit.point.y > bestFloorY)
+                {
+                    bestFloorY = hit.point.y;
+                    foundFloor = true;
+                }
+            }
+
+            if (foundFloor)
+            {
+                floorY = bestFloorY;
+            }
+
+            prop.position = new Vector3(indoorAnchor.x, floorY, indoorAnchor.z);
+
+            // Seat the actual rendered mesh bottom flush onto floorY (eliminating any pivot-offset floating!)
+            if (TryComputeRendererBounds(prop, out Bounds bounds))
+            {
+                float bottomDelta = floorY - bounds.min.y;
+                prop.position += new Vector3(0f, bottomDelta, 0f);
+            }
+        }
+
+        public static void PlaceDiceFlushOnTableTop(Transform dice, Transform table)
+        {
+            if (dice == null || table == null)
+            {
+                return;
+            }
+
+            float tableTopY = table.position.y + 0.42f;
+            if (TryComputeRendererBounds(table, out Bounds tableBounds))
+            {
+                tableTopY = tableBounds.max.y;
+            }
+
+            dice.position = new Vector3(table.position.x + 0.14f, tableTopY, table.position.z - 0.10f);
+            if (TryComputeRendererBounds(dice, out Bounds diceBounds))
+            {
+                dice.position += new Vector3(0f, tableTopY - diceBounds.min.y, 0f);
+            }
+        }
+
+        private static bool TryComputeRendererBounds(Transform root, out Bounds combined)
+        {
+            combined = default;
+            if (root == null)
+            {
+                return false;
+            }
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(includeInactive: false);
+            bool hasAny = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                if (!hasAny)
+                {
+                    combined = r.bounds;
+                    hasAny = true;
+                }
+                else
+                {
+                    combined.Encapsulate(r.bounds);
+                }
+            }
+
+            return hasAny;
         }
 
         private static bool HasSlavicaMapEnvironment()
@@ -1154,13 +1302,39 @@ namespace GoldAndGore.Core
 
         private static Vector3 SnapPositionToGroundStatic(Vector3 position, float heightOffset, Transform ignoredRoot)
         {
-            Vector3 origin = new Vector3(position.x, position.y + 45f, position.z);
-            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 120f, ~0, QueryTriggerInteraction.Ignore))
+            // Probe from +4.5m above expected ground level (NOT +45m, which hits roofs, gate archways, and tree canopies)
+            Vector3 origin = new Vector3(position.x, position.y + 4.5f, position.z);
+            RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 18f, ~0, QueryTriggerInteraction.Ignore);
+
+            bool foundGround = false;
+            float bestY = float.MinValue;
+            for (int i = 0; i < hits.Length; i++)
             {
-                if (hit.normal.y >= 0.45f && (ignoredRoot == null || hit.collider.transform.root != ignoredRoot))
+                RaycastHit hit = hits[i];
+                if (hit.collider == null) continue;
+                if (ignoredRoot != null && hit.collider.transform.root == ignoredRoot) continue;
+                if (hit.normal.y < 0.55f) continue;
+
+                // Ignore overhead roofs/archways/trees if there is a lower ground surface below them
+                string name = hit.collider.gameObject.name;
+                if (name.IndexOf("Roof", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Tree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Gate", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Tover", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    return hit.point + new Vector3(0f, heightOffset, 0f);
+                    continue;
                 }
+
+                if (hit.point.y > bestY)
+                {
+                    bestY = hit.point.y;
+                    foundGround = true;
+                }
+            }
+
+            if (foundGround)
+            {
+                return new Vector3(position.x, bestY + heightOffset, position.z);
             }
 
             return new Vector3(position.x, heightOffset, position.z);
@@ -1250,14 +1424,7 @@ namespace GoldAndGore.Core
             CharacterController cc = target.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
 
-            Vector3 origin = target.position + (Vector3.up * 45f);
-            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 120f, ~0, QueryTriggerInteraction.Ignore))
-            {
-                if (hit.normal.y >= 0.45f && hit.collider.transform.root != target.root)
-                {
-                    target.position = hit.point + new Vector3(0f, heightOffset, 0f);
-                }
-            }
+            target.position = SnapPositionToGroundStatic(target.position, heightOffset, target.root);
 
             if (cc != null) cc.enabled = true;
         }

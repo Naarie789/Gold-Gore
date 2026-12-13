@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Economy;
+using GoldAndGore.Enemies.AI;
 using GoldAndGore.Presentation;
 using GoldAndGore.Stats;
 using UnityEngine;
@@ -18,29 +20,44 @@ namespace GoldAndGore.Enemies
         AttackActive = 4,
         AttackRecover = 5,
         Stunned = 6,
-        Dead = 7
+        Dead = 7,
+        StrafeWait = 8,
+        Guard = 9,
+        SpecialWindup = 10,
+        SpecialActive = 11
     }
 
     /// <summary>
-    /// Runtime enemy instance controller implementing a readable state machine, wave-scaled attributes,
-    /// <see cref="NavMeshAgent"/> A* pathfinding around buildings/fences/obstacles (with multi-ray fallback
-    /// when no NavMesh is present), upright skeletal animations via <see cref="CharacterAnimatorBridge"/>,
-    /// melee telegraph/active/recovery combat via <see cref="DamageCalculator"/>, pooling reset,
-    /// and single-award gold on confirmed death (never on despawn/pool return).
+    /// Runtime enemy instance controller implementing a 4-layer Game AI architecture:
+    /// - **Perception &amp; Aggro (<see cref="EnemyThreatTable"/>):** Multi-target threat tracking across Player + Allies.
+    /// - **Decision Layer (<see cref="EnemyUtilityBrain"/>):** Archetype-distinct Utility AI (Peasant Pack Morale,
+    ///   Fast Skirmisher flank/disengage, Tank Iron Guard, Elite Queen Royal Rally &amp; standoff, Boss King Phase 2 Charge &amp; AoE Slam).
+    /// - **Coordination (<see cref="EnemyCombatDirector"/>):** Attack Token Pool, Dynamic Flanking Ring Slots,
+    ///   budgeted NavMesh repathing, and distance-based AI LOD.
+    /// - **Locomotion &amp; Combat:** <see cref="NavMeshAgent"/> + throttled multi-ray <see cref="Physics.SphereCast"/> avoidance,
+    ///   upright animations via <see cref="CharacterAnimatorBridge"/>, pooling reset, and single-award kill gold.
     /// </summary>
     [RequireComponent(typeof(HealthComponent))]
     public sealed class EnemyActor : MonoBehaviour
     {
-        private const float NavMeshPathRefreshInterval = 0.15f;
+        private const float DefaultNavMeshPathRefreshInterval = 0.15f;
+        private const float UtilityEvalInterval = 0.20f;
+        private const float PerceptionEvalInterval = 0.28f;
+        private const float ObstacleAvoidanceCacheInterval = 0.10f;
         private const float ObstacleLookaheadDistance = 2.25f;
         private const float ObstacleProbeHeightOffset = 0.85f;
         private const float ObstacleProbeRadius = 0.32f;
         private const float GravityAcceleration = -20f;
+        private const float BossPhaseTwoHealthThreshold = 0.60f;
 
         private static readonly float[] AvoidanceCandidateAngles =
         {
             0f, 30f, -30f, 60f, -60f, 90f, -90f, 125f, -125f
         };
+
+        private static readonly object PackMoraleModifierSource = new object();
+        private static readonly object TankGuardModifierSource = new object();
+        private static readonly object BossEnrageModifierSource = new object();
 
         [SerializeField]
         private EnemyDefinition _definition;
@@ -51,6 +68,8 @@ namespace GoldAndGore.Enemies
         [SerializeField]
         private bool _enableObstacleAvoidance = true;
 
+        private readonly EnemyThreatTable _threatTable = new EnemyThreatTable();
+
         private RuntimeStatBlock _stats;
         private HealthComponent _health;
         private NavMeshAgent _navAgent;
@@ -59,22 +78,39 @@ namespace GoldAndGore.Enemies
         private DamageCalculator _damageCalculator;
         private IRunStateProvider _runStateProvider;
         private IGoldWallet _goldWallet;
+        private EnemyCombatDirector _combatDirector;
 
+        private Transform _primaryPlayerTransform;
+        private IDamageable _primaryPlayerDamageable;
         private Transform _targetTransform;
         private IDamageable _targetDamageable;
         private MeleeWeaponController _targetWeaponController;
 
         private EnemyAIState _currentState = EnemyAIState.Idle;
+        private EnemyTacticalIntent _currentIntent = EnemyTacticalIntent.DirectEngage;
+        private EnemyTacticalIntent _activeSpecialIntent = EnemyTacticalIntent.DirectEngage;
+
         private Vector3 _smoothedMoveDirection = Vector3.forward;
+        private Vector3 _cachedSteeredDir = Vector3.forward;
         private Vector3 _lastRecordedPosition;
+        private Vector3 _chargeTargetDirection = Vector3.forward;
         private float _stuckTimer;
         private float _offMeshBridgeTimer;
         private float _verticalVelocity;
         private float _stateTimer;
         private float _stunRemaining;
         private float _navPathTimer;
+        private float _utilityEvalTimer;
+        private float _perceptionTimer;
+        private float _avoidanceCacheTimer;
+        private float _specialCooldownRemaining;
+        private float _disengageTimer;
+        private float _strafeSign = 1f;
         private bool _hasDealtDamageThisSwing;
         private bool _hasAwardedGoldThisLife;
+        private bool _justFinishedAttack;
+        private bool _isBossEnragedPhaseTwo;
+        private bool _hasPackMoraleBuff;
         private bool _isDespawning;
         private int _scaledGoldReward;
         private int _spawnWaveNumber = 1;
@@ -85,6 +121,11 @@ namespace GoldAndGore.Enemies
         public IStatProvider Stats => _stats;
         public HealthComponent Health => _health;
         public EnemyAIState CurrentState => _currentState;
+        public EnemyTacticalIntent CurrentIntent => _currentIntent;
+        public EnemyThreatTable ThreatTable => _threatTable;
+        public Transform CurrentTargetTransform => _targetTransform;
+        public bool IsBossEnragedPhaseTwo => _isBossEnragedPhaseTwo;
+        public bool IsGuarding => _currentState == EnemyAIState.Guard;
         public int ScaledGoldReward => _scaledGoldReward;
         public int SpawnWaveNumber => _spawnWaveNumber;
         public int SpawnGenerationId => _spawnGenerationId;
@@ -110,9 +151,11 @@ namespace GoldAndGore.Enemies
 
         private void OnDestroy()
         {
+            _combatDirector?.UnregisterEnemy(this);
             if (_health != null)
             {
                 _health.Died -= OnHealthDied;
+                _health.Damaged -= OnHealthDamaged;
             }
         }
 
@@ -133,7 +176,8 @@ namespace GoldAndGore.Enemies
             IGoldWallet goldWallet = null,
             IRunStateProvider runStateProvider = null,
             DamageCalculator damageCalculator = null,
-            int spawnGenerationId = 0)
+            int spawnGenerationId = 0,
+            EnemyCombatDirector combatDirector = null)
         {
             EnsureComponentsCached();
 
@@ -144,6 +188,7 @@ namespace GoldAndGore.Enemies
             _definition = definition != null ? definition : (_definition != null ? _definition : EnemyDefinition.CreateRuntimeDefault());
             _spawnWaveNumber = waveScaling.WaveNumber;
             _spawnGenerationId = spawnGenerationId;
+            _combatDirector = combatDirector;
 
             // Scale Bosses (1.35x) and Elites (1.15x) so they stand out visually in the arena
             float archetypeScale = 1f;
@@ -161,6 +206,8 @@ namespace GoldAndGore.Enemies
             _stats = EnemyRuntimeStatsFactory.CreateRuntimeStats(_definition, waveScaling);
             _scaledGoldReward = EnemyRuntimeStatsFactory.CalculateScaledGoldReward(_definition, waveScaling);
 
+            _primaryPlayerTransform = targetTransform;
+            _primaryPlayerDamageable = targetDamageable;
             _targetTransform = targetTransform;
             _targetDamageable = targetDamageable;
             _targetWeaponController = targetTransform != null
@@ -170,31 +217,49 @@ namespace GoldAndGore.Enemies
             _runStateProvider = runStateProvider;
             _damageCalculator = damageCalculator ?? new DamageCalculator();
 
+            _threatTable.Reset();
             _isDespawning = false;
             _hasAwardedGoldThisLife = false;
             _hasDealtDamageThisSwing = false;
+            _justFinishedAttack = false;
+            _isBossEnragedPhaseTwo = false;
+            _hasPackMoraleBuff = false;
+            _currentIntent = EnemyTacticalIntent.DirectEngage;
+            _activeSpecialIntent = EnemyTacticalIntent.DirectEngage;
+
+            // Jitter initial AI timers slightly across instances to spread NavMesh/perception load across frames
+            float jitter = (Mathf.Abs(GetHashCode()) % 17) * 0.015f;
             _stateTimer = 0f;
             _stunRemaining = 0f;
-            _navPathTimer = 0f;
+            _navPathTimer = jitter;
+            _utilityEvalTimer = jitter;
+            _perceptionTimer = jitter;
+            _avoidanceCacheTimer = 0f;
+            _specialCooldownRemaining = 1.5f;
+            _disengageTimer = 0f;
+            _strafeSign = (GetHashCode() & 1) == 0 ? 1f : -1f;
             _stuckTimer = 0f;
             _offMeshBridgeTimer = 0f;
             _verticalVelocity = 0f;
             _lastRecordedPosition = transform.position;
             _smoothedMoveDirection = transform.forward.sqrMagnitude > 0.01f ? transform.forward : Vector3.forward;
+            _cachedSteeredDir = _smoothedMoveDirection;
 
             _health.Team = CombatTeam.Enemy;
             _health.Died -= OnHealthDied;
+            _health.Damaged -= OnHealthDamaged;
             _health.Initialize(_stats, _runStateProvider, healOnMaxHealthIncrease: false);
             _health.Died += OnHealthDied;
+            _health.Damaged += OnHealthDamaged;
 
             if (_animatorBridge != null)
             {
-                // Restore original rest pose FIRST before re-binding so a pooled enemy never captures a dead/tilted pose
                 _animatorBridge.ResetPresentationForPool();
                 _animatorBridge.Initialize(health: _health, enemyActor: this);
             }
 
             BindAndWarpNavAgent();
+            _combatDirector?.RegisterEnemy(this);
 
             _currentState = _targetTransform != null && _targetDamageable != null && _targetDamageable.IsAlive
                 ? EnemyAIState.Move
@@ -219,6 +284,8 @@ namespace GoldAndGore.Enemies
                 return;
             }
 
+            _combatDirector?.ReleaseAttackToken(this);
+            _stats?.RemoveModifiersFromSource(TankGuardModifierSource);
             _stunRemaining = Mathf.Max(_stunRemaining, durationSeconds);
             _hasDealtDamageThisSwing = false;
             _stateTimer = 0f;
@@ -246,11 +313,25 @@ namespace GoldAndGore.Enemies
             if (!_health.IsAlive)
             {
                 _currentState = EnemyAIState.Dead;
+                _combatDirector?.ReleaseAttackToken(this);
                 StopNavigation();
                 return;
             }
 
             _stats.Tick(deltaTime);
+            _threatTable.TickDecay(deltaTime);
+
+            if (_specialCooldownRemaining > 0f)
+            {
+                _specialCooldownRemaining = Mathf.Max(0f, _specialCooldownRemaining - deltaTime);
+            }
+
+            if (_avoidanceCacheTimer > 0f)
+            {
+                _avoidanceCacheTimer = Mathf.Max(0f, _avoidanceCacheTimer - deltaTime);
+            }
+
+            CheckBossPhaseTwoTransition();
 
             if (_currentState == EnemyAIState.Stunned)
             {
@@ -263,13 +344,20 @@ namespace GoldAndGore.Enemies
                 return;
             }
 
+            // Periodically re-evaluate multi-target Threat Table (Player + Allies) when a CombatDirector is active
+            TickMultiTargetPerception(deltaTime);
+
             // Validate target is present and alive
             if (_targetTransform == null || _targetDamageable == null || !_targetDamageable.IsAlive)
             {
-                StopNavigation();
-                _hasDealtDamageThisSwing = false;
-                _currentState = EnemyAIState.Idle;
-                return;
+                if (!TryAcquireFallbackTargetFromDirector())
+                {
+                    _combatDirector?.ReleaseAttackToken(this);
+                    StopNavigation();
+                    _hasDealtDamageThisSwing = false;
+                    _currentState = EnemyAIState.Idle;
+                    return;
+                }
             }
 
             switch (_currentState)
@@ -281,6 +369,22 @@ namespace GoldAndGore.Enemies
 
                 case EnemyAIState.Move:
                     TickMoveState(deltaTime);
+                    break;
+
+                case EnemyAIState.StrafeWait:
+                    TickStrafeWaitState(deltaTime);
+                    break;
+
+                case EnemyAIState.Guard:
+                    TickGuardState(deltaTime);
+                    break;
+
+                case EnemyAIState.SpecialWindup:
+                    TickSpecialWindupState(deltaTime);
+                    break;
+
+                case EnemyAIState.SpecialActive:
+                    TickSpecialActiveState(deltaTime);
                     break;
 
                 case EnemyAIState.AttackWindup:
@@ -308,9 +412,175 @@ namespace GoldAndGore.Enemies
             }
 
             _isDespawning = true;
+            _combatDirector?.UnregisterEnemy(this);
             StopNavigation();
             _hasDealtDamageThisSwing = false;
             Despawned?.Invoke(this);
+        }
+
+        private void TickMultiTargetPerception(float deltaTime)
+        {
+            if (_combatDirector == null)
+            {
+                return;
+            }
+
+            // Don't swap targets mid-swing
+            if (_currentState == EnemyAIState.AttackWindup ||
+                _currentState == EnemyAIState.AttackActive ||
+                _currentState == EnemyAIState.SpecialWindup ||
+                _currentState == EnemyAIState.SpecialActive)
+            {
+                return;
+            }
+
+            _perceptionTimer -= deltaTime;
+            bool currentDead = _targetTransform == null || _targetDamageable == null || !_targetDamageable.IsAlive;
+            if (!currentDead && _perceptionTimer > 0f)
+            {
+                return;
+            }
+
+            EnemyAILodTier lod = _combatDirector.EvaluateLodTier(transform.position);
+            _perceptionTimer = lod == EnemyAILodTier.Near ? PerceptionEvalInterval : PerceptionEvalInterval * 2.0f;
+
+            IReadOnlyList<ThreatTargetCandidate> candidates = _combatDirector.GetLivingTargetCandidates();
+            ThreatTargetCandidate best = _threatTable.SelectBestTarget(
+                transform.position,
+                candidates,
+                weatherVisibilityMultiplier: _combatDirector.WeatherVisibilityMultiplier,
+                checkLineOfSight: lod != EnemyAILodTier.Far);
+
+            if (best.Transform != null && best.Damageable != null && best.Damageable.IsAlive)
+            {
+                if (!ReferenceEquals(_targetDamageable, best.Damageable))
+                {
+                    SetTarget(best.Transform, best.Damageable);
+                }
+            }
+        }
+
+        private bool TryAcquireFallbackTargetFromDirector()
+        {
+            if (_combatDirector == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<ThreatTargetCandidate> candidates = _combatDirector.GetLivingTargetCandidates();
+            ThreatTargetCandidate best = _threatTable.SelectBestTarget(
+                transform.position,
+                candidates,
+                weatherVisibilityMultiplier: _combatDirector.WeatherVisibilityMultiplier,
+                checkLineOfSight: false);
+
+            if (best.Transform != null && best.Damageable != null && best.Damageable.IsAlive)
+            {
+                SetTarget(best.Transform, best.Damageable);
+                return true;
+            }
+
+            return false;
+        }
+
+        private void CheckBossPhaseTwoTransition()
+        {
+            if (_isBossEnragedPhaseTwo || _definition == null || _definition.Category != EnemyArchetypeCategory.Boss)
+            {
+                return;
+            }
+
+            float maxHp = Mathf.Max(1f, _health.MaxHealth);
+            if ((_health.CurrentHealth / maxHp) <= BossPhaseTwoHealthThreshold)
+            {
+                _isBossEnragedPhaseTwo = true;
+                _specialCooldownRemaining = 0.2f; // Trigger Phase 2 ground slam / charge promptly
+
+                _stats.AddModifier(new StatModifier(
+                    stat: StatType.AttackSpeed,
+                    operation: StatModifierOperation.AdditivePercent,
+                    value: 0.25f,
+                    source: BossEnrageModifierSource,
+                    durationSeconds: null,
+                    stackingPolicy: StatStackingPolicy.ReplaceSource));
+
+                _stats.AddModifier(new StatModifier(
+                    stat: StatType.MovementSpeed,
+                    operation: StatModifierOperation.AdditivePercent,
+                    value: 0.20f,
+                    source: BossEnrageModifierSource,
+                    durationSeconds: null,
+                    stackingPolicy: StatStackingPolicy.ReplaceSource));
+
+                CombatVfxSpawner.SpawnGoreDeathVfx(transform.position);
+                GameAudioPresenter.Instance?.PlayBossWaveHorn();
+                FloatingDamageNumberSpawner.SpawnStatusText(
+                    transform.position + (Vector3.up * 2.6f),
+                    "PHASE II — ENRAGED!",
+                    new Color(1f, 0.22f, 0.14f, 1f));
+            }
+        }
+
+        private void EvaluateUtilityDecisionIfDue(float deltaTime, float flatDistance)
+        {
+            _utilityEvalTimer -= deltaTime;
+            if (_utilityEvalTimer > 0f && !_justFinishedAttack)
+            {
+                return;
+            }
+
+            _utilityEvalTimer = UtilityEvalInterval;
+
+            int nearbyAllies = _combatDirector != null
+                ? _combatDirector.CountLivingAlliesNear(transform.position, 8.5f, exclude: this)
+                : 0;
+
+            // Peasant Pack Morale: gain speed & courage when fighting in a mob of 3+
+            if (_definition.Category == EnemyArchetypeCategory.Basic)
+            {
+                bool shouldHaveMorale = nearbyAllies >= 3;
+                if (shouldHaveMorale && !_hasPackMoraleBuff)
+                {
+                    _hasPackMoraleBuff = true;
+                    _stats.AddModifier(new StatModifier(
+                        StatType.MovementSpeed,
+                        StatModifierOperation.AdditivePercent,
+                        0.15f,
+                        source: PackMoraleModifierSource,
+                        durationSeconds: null,
+                        stackingPolicy: StatStackingPolicy.ReplaceSource));
+                }
+                else if (!shouldHaveMorale && _hasPackMoraleBuff)
+                {
+                    _hasPackMoraleBuff = false;
+                    _stats.RemoveModifiersFromSource(PackMoraleModifierSource);
+                }
+            }
+
+            bool hasToken = _combatDirector == null || _combatDirector.HasAttackToken(this);
+            if (_combatDirector != null && !hasToken && flatDistance <= (_definition.AttackRange + 2.5f))
+            {
+                hasToken = _combatDirector.TryAcquireAttackToken(this);
+            }
+
+            float healthRatio = _health.MaxHealth > 0f ? (_health.CurrentHealth / _health.MaxHealth) : 1f;
+            var ctx = new EnemyUtilityContext(
+                category: _definition.Category,
+                distanceToTarget: flatDistance,
+                attackRange: _definition.AttackRange,
+                healthRatio01: healthRatio,
+                hasAttackToken: hasToken,
+                hasCombatDirector: _combatDirector != null,
+                nearbyAllyCount: nearbyAllies,
+                isPlayerAttacking: _combatDirector != null && _combatDirector.IsPlayerCurrentlyAttacking,
+                specialCooldownReady: _specialCooldownRemaining <= 0f,
+                justFinishedAttack: _justFinishedAttack,
+                isBossEnragedPhaseTwo: _isBossEnragedPhaseTwo,
+                currentIntent: _currentIntent);
+
+            EnemyUtilityDecision decision = EnemyUtilityBrain.Evaluate(in ctx);
+            _currentIntent = decision.Intent;
+            _justFinishedAttack = false;
         }
 
         private void TickMoveState(float deltaTime)
@@ -319,23 +589,368 @@ namespace GoldAndGore.Enemies
             Vector3 flatToTarget = new Vector3(toTarget.x, 0f, toTarget.z);
             float flatDistance = flatToTarget.magnitude;
 
-            if (flatDistance <= _definition.AttackRange && Mathf.Abs(toTarget.y) <= 2.5f)
+            EvaluateUtilityDecisionIfDue(deltaTime, flatDistance);
+
+            // Execute special archetype Utility AI intents
+            if (TryTransitionToUtilitySpecial(flatToTarget, flatDistance))
             {
-                StopNavigation();
-                RotateTowardsHorizontal(flatToTarget, deltaTime);
-                _stateTimer = 0f;
-                _hasDealtDamageThisSwing = false;
-                _currentState = EnemyAIState.AttackWindup;
                 return;
             }
 
-            float moveSpeed = _stats.GetValue(StatType.MovementSpeed);
+            // Transition to outer-ring encircle / commander standoff when waiting without an attack token
+            if (_combatDirector != null &&
+                (_currentIntent == EnemyTacticalIntent.FlankAndEncircle ||
+                 _currentIntent == EnemyTacticalIntent.CommanderStandoff) &&
+                flatDistance <= 7.5f &&
+                !_combatDirector.HasAttackToken(this))
+            {
+                _stateTimer = 0f;
+                _currentState = EnemyAIState.StrafeWait;
+                TickStrafeWaitState(deltaTime);
+                return;
+            }
 
-            // If bridging across a disconnected NavMesh seam/curb, step directly across ground until timer completes
+            // Melee engagement check (gated by Attack Token when CombatDirector is present)
+            if (flatDistance <= _definition.AttackRange && Mathf.Abs(toTarget.y) <= 2.5f)
+            {
+                bool allowedToAttack = _combatDirector == null || _combatDirector.TryAcquireAttackToken(this);
+                if (allowedToAttack)
+                {
+                    StopNavigation();
+                    RotateTowardsHorizontal(flatToTarget, deltaTime);
+                    _stateTimer = 0f;
+                    _hasDealtDamageThisSwing = false;
+                    _currentState = EnemyAIState.AttackWindup;
+                    return;
+                }
+
+                // Token pool full -> step smoothly into StrafeWait encirclement
+                _stateTimer = 0f;
+                _currentState = EnemyAIState.StrafeWait;
+                return;
+            }
+
+            // Compute tactical destination (Flanking Ring Slot + Velocity Prediction for Fast skirmishers)
+            Vector3 destination = ComputeMoveDestination(flatDistance);
+            float moveSpeed = _stats.GetValue(StatType.MovementSpeed);
+            NavigateToDestination(destination, flatToTarget, flatDistance, moveSpeed, deltaTime);
+        }
+
+        private bool TryTransitionToUtilitySpecial(Vector3 flatToTarget, float flatDistance)
+        {
+            switch (_currentIntent)
+            {
+                case EnemyTacticalIntent.DisengageStrafe:
+                    _disengageTimer = 0.72f;
+                    _specialCooldownRemaining = 3.2f;
+                    _strafeSign = -_strafeSign;
+                    _combatDirector?.ReleaseAttackToken(this);
+                    _stateTimer = 0f;
+                    _currentState = EnemyAIState.StrafeWait;
+                    return true;
+
+                case EnemyTacticalIntent.GuardStance:
+                    EnterGuardStance();
+                    return true;
+
+                case EnemyTacticalIntent.RoyalRally:
+                case EnemyTacticalIntent.BossCharge:
+                case EnemyTacticalIntent.BossGroundSlam:
+                    _activeSpecialIntent = _currentIntent;
+                    _chargeTargetDirection = flatToTarget.sqrMagnitude > 0.01f ? flatToTarget.normalized : transform.forward;
+                    _stateTimer = 0f;
+                    _hasDealtDamageThisSwing = false;
+                    StopNavigation();
+                    _currentState = EnemyAIState.SpecialWindup;
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        private void EnterGuardStance()
+        {
+            StopNavigation();
+            _stateTimer = 0f;
+            _specialCooldownRemaining = 4.8f;
+            _currentState = EnemyAIState.Guard;
+
+            // Boost Armor significantly during frontal Iron Guard stance
+            _stats.AddModifier(new StatModifier(
+                stat: StatType.Armor,
+                operation: StatModifierOperation.Flat,
+                value: 85f,
+                source: TankGuardModifierSource,
+                durationSeconds: 1.25f,
+                stackingPolicy: StatStackingPolicy.ReplaceSource));
+
+            FloatingDamageNumberSpawner.SpawnStatusText(
+                transform.position + (Vector3.up * 2.1f),
+                "IRON GUARD!",
+                new Color(0.85f, 0.78f, 0.56f, 1f));
+        }
+
+        private void TickGuardState(float deltaTime)
+        {
+            Vector3 toTarget = _targetTransform.position - transform.position;
+            toTarget.y = 0f;
+            RotateTowardsHorizontal(toTarget, deltaTime);
+
+            _stateTimer += deltaTime;
+            if (_stateTimer >= 1.15f)
+            {
+                _stats.RemoveModifiersFromSource(TankGuardModifierSource);
+                _stateTimer = 0f;
+                _currentIntent = EnemyTacticalIntent.DirectEngage;
+                _currentState = EnemyAIState.Move;
+            }
+        }
+
+        private void TickStrafeWaitState(float deltaTime)
+        {
+            Vector3 toTarget = _targetTransform.position - transform.position;
+            Vector3 flatToTarget = new Vector3(toTarget.x, 0f, toTarget.z);
+            float flatDistance = flatToTarget.magnitude;
+
+            if (_disengageTimer > 0f)
+            {
+                _disengageTimer -= deltaTime;
+                Vector3 awayDir = flatDistance > 0.01f ? (-flatToTarget / flatDistance) : -transform.forward;
+                Vector3 sideDir = Vector3.Cross(Vector3.up, -awayDir) * _strafeSign;
+                Vector3 retreatDir = (awayDir * 0.65f + sideDir * 0.75f).normalized;
+                float strafeSpeed = _stats.GetValue(StatType.MovementSpeed) * 0.92f;
+                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(retreatDir * 3f, 3f, strafeSpeed, deltaTime, snapToGround: CanUseNavAgent());
+                RotateTowardsHorizontal(flatToTarget, deltaTime);
+
+                if (_disengageTimer <= 0f)
+                {
+                    _currentIntent = EnemyTacticalIntent.FlankAndEncircle;
+                    _currentState = EnemyAIState.Move;
+                }
+                return;
+            }
+
+            EvaluateUtilityDecisionIfDue(deltaTime, flatDistance);
+
+            if (TryTransitionToUtilitySpecial(flatToTarget, flatDistance))
+            {
+                return;
+            }
+
+            // Re-check if an attack token opened up -> immediately commit to DirectEngage!
+            if (_combatDirector == null || _combatDirector.TryAcquireAttackToken(this))
+            {
+                _currentIntent = EnemyTacticalIntent.DirectEngage;
+                _currentState = EnemyAIState.Move;
+                return;
+            }
+
+            // If target moved far away, return to Move to pursue
+            if (flatDistance > 8.5f)
+            {
+                _currentState = EnemyAIState.Move;
+                return;
+            }
+
+            // Encircle via outer ring slot (or mid-range standoff for Elite Queen)
+            bool preferRear = _definition.Category == EnemyArchetypeCategory.Fast;
+            Vector3 desiredPos;
+            if (_currentIntent == EnemyTacticalIntent.CommanderStandoff && flatDistance > 0.01f)
+            {
+                Vector3 standoffDir = -flatToTarget / flatDistance;
+                desiredPos = _targetTransform.position + (standoffDir * 7.2f);
+            }
+            else
+            {
+                desiredPos = _combatDirector.AcquireTacticalRingPosition(
+                    this,
+                    _targetTransform,
+                    useInnerRing: false,
+                    preferRearFlank: preferRear,
+                    preferFrontVanguard: false);
+            }
+
+            Vector3 toSlot = desiredPos - transform.position;
+            Vector3 flatToSlot = new Vector3(toSlot.x, 0f, toSlot.z);
+            float distToSlot = flatToSlot.magnitude;
+            float moveSpeed = _stats.GetValue(StatType.MovementSpeed) * 0.80f;
+
+            if (distToSlot > 0.55f)
+            {
+                NavigateToDestination(desiredPos, flatToSlot, distToSlot, moveSpeed, deltaTime);
+            }
+            else
+            {
+                // Subtle lateral stalking sway while holding ring position
+                StopNavigation();
+            }
+
+            RotateTowardsHorizontal(flatToTarget, deltaTime);
+        }
+
+        private void TickSpecialWindupState(float deltaTime)
+        {
+            Vector3 toTarget = _targetTransform.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.sqrMagnitude > 0.01f)
+            {
+                RotateTowardsHorizontal(toTarget, deltaTime);
+                if (_activeSpecialIntent == EnemyTacticalIntent.BossCharge)
+                {
+                    _chargeTargetDirection = toTarget.normalized;
+                }
+            }
+
+            float windupDuration = _activeSpecialIntent == EnemyTacticalIntent.BossGroundSlam
+                ? 0.62f
+                : (_activeSpecialIntent == EnemyTacticalIntent.BossCharge ? 0.48f : 0.45f);
+
+            _stateTimer += deltaTime;
+            if (_stateTimer >= windupDuration)
+            {
+                _stateTimer = 0f;
+                _hasDealtDamageThisSwing = false;
+                _currentState = EnemyAIState.SpecialActive;
+            }
+        }
+
+        private void TickSpecialActiveState(float deltaTime)
+        {
+            switch (_activeSpecialIntent)
+            {
+                case EnemyTacticalIntent.RoyalRally:
+                    if (!_hasDealtDamageThisSwing)
+                    {
+                        _hasDealtDamageThisSwing = true;
+                        _combatDirector?.ApplyRoyalRallyBuff(this, radius: 10.5f, durationSeconds: 5.5f);
+                        _specialCooldownRemaining = 8.5f;
+                    }
+
+                    _stateTimer += deltaTime;
+                    if (_stateTimer >= 0.30f)
+                    {
+                        _stateTimer = 0f;
+                        _currentIntent = EnemyTacticalIntent.CommanderStandoff;
+                        _currentState = EnemyAIState.Move;
+                    }
+                    break;
+
+                case EnemyTacticalIntent.BossGroundSlam:
+                    if (!_hasDealtDamageThisSwing)
+                    {
+                        _hasDealtDamageThisSwing = true;
+                        if (_combatDirector != null)
+                        {
+                            _combatDirector.ResolveBossAoESlam(this, transform.position, radius: 4.8f, _damageCalculator);
+                        }
+                        else if (_targetDamageable != null && _targetDamageable.IsAlive)
+                        {
+                            Vector3 diff = _targetTransform.position - transform.position;
+                            diff.y = 0f;
+                            if (diff.magnitude <= 4.8f)
+                            {
+                                _damageCalculator.ResolveAttack(_stats, _targetDamageable, _health, new WeaponAttackModifier(8f, 1.25f), this);
+                            }
+                        }
+
+                        _specialCooldownRemaining = 6.5f;
+                    }
+
+                    _stateTimer += deltaTime;
+                    if (_stateTimer >= 0.35f)
+                    {
+                        _stateTimer = 0f;
+                        _currentIntent = EnemyTacticalIntent.DirectEngage;
+                        _currentState = EnemyAIState.AttackRecover;
+                    }
+                    break;
+
+                case EnemyTacticalIntent.BossCharge:
+                    float chargeSpeed = _stats.GetValue(StatType.MovementSpeed) * 2.45f;
+                    MoveDirectlyWithObstacleAvoidanceAndGroundSnap(
+                        _chargeTargetDirection * 4f,
+                        4f,
+                        chargeSpeed,
+                        deltaTime,
+                        snapToGround: true);
+
+                    Vector3 toTarget = _targetTransform.position - transform.position;
+                    toTarget.y = 0f;
+                    if (!_hasDealtDamageThisSwing && toTarget.magnitude <= (_definition.AttackRange + 0.65f))
+                    {
+                        _hasDealtDamageThisSwing = true;
+                        ResolveStandardOrParriedMeleeStrike(toTarget, bonusDamageMultiplier: 1.20f);
+                        _specialCooldownRemaining = 7.0f;
+                        _stateTimer = 0f;
+                        _currentIntent = EnemyTacticalIntent.DirectEngage;
+                        _currentState = EnemyAIState.AttackRecover;
+                        return;
+                    }
+
+                    _stateTimer += deltaTime;
+                    if (_stateTimer >= 0.75f)
+                    {
+                        _specialCooldownRemaining = 6.0f;
+                        _stateTimer = 0f;
+                        _currentIntent = EnemyTacticalIntent.DirectEngage;
+                        _currentState = EnemyAIState.AttackRecover;
+                    }
+                    break;
+
+                default:
+                    _stateTimer = 0f;
+                    _currentState = EnemyAIState.Move;
+                    break;
+            }
+        }
+
+        private Vector3 ComputeMoveDestination(float flatDistance)
+        {
+            Vector3 targetPos = _targetTransform.position;
+            if (_combatDirector == null)
+            {
+                return targetPos;
+            }
+
+            // Fast skirmishers predict moving player velocity to cut off kiting paths
+            if (_definition.Category == EnemyArchetypeCategory.Fast && flatDistance > 3.2f && flatDistance < 14f)
+            {
+                Vector3 leadOffset = _combatDirector.PlayerVelocity * Mathf.Clamp(flatDistance * 0.08f, 0.1f, 0.55f);
+                return targetPos + leadOffset;
+            }
+
+            // Within 9m, claim an inner/outer tactical ring slot instead of stacking on targetPos
+            if (flatDistance <= 9.0f)
+            {
+                bool useInner = _combatDirector.HasAttackToken(this) ||
+                                _definition.Category == EnemyArchetypeCategory.Tank ||
+                                _definition.Category == EnemyArchetypeCategory.Boss;
+                bool preferRear = _definition.Category == EnemyArchetypeCategory.Fast;
+                bool preferFront = _definition.Category == EnemyArchetypeCategory.Tank;
+
+                return _combatDirector.AcquireTacticalRingPosition(
+                    this,
+                    _targetTransform,
+                    useInnerRing: useInner,
+                    preferRearFlank: preferRear,
+                    preferFrontVanguard: preferFront);
+            }
+
+            return targetPos;
+        }
+
+        private void NavigateToDestination(
+            Vector3 destination,
+            Vector3 flatToFallback,
+            float flatFallbackDist,
+            float moveSpeed,
+            float deltaTime)
+        {
             if (_offMeshBridgeTimer > 0f)
             {
                 _offMeshBridgeTimer -= deltaTime;
-                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: true);
+                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToFallback, flatFallbackDist, moveSpeed, deltaTime, snapToGround: true);
 
                 if (_offMeshBridgeTimer <= 0f)
                 {
@@ -354,11 +969,22 @@ namespace GoldAndGore.Enemies
                 _navPathTimer -= deltaTime;
                 if (_navPathTimer <= 0f)
                 {
-                    _navPathTimer = NavMeshPathRefreshInterval;
-                    _navAgent.SetDestination(_targetTransform.position);
+                    bool budgetGranted = _combatDirector == null || _combatDirector.TryConsumePathRequestBudget();
+                    if (budgetGranted)
+                    {
+                        float nextInterval = _combatDirector != null
+                            ? _combatDirector.GetRepathIntervalForLod(_combatDirector.EvaluateLodTier(transform.position))
+                            : DefaultNavMeshPathRefreshInterval;
+                        _navPathTimer = nextInterval;
+                        _navAgent.SetDestination(destination);
+                    }
+                    else
+                    {
+                        // Retry on next frame without spiking NavMesh budget
+                        _navPathTimer = 0.02f;
+                    }
                 }
 
-                // Detect if the NavMesh path is partial/invalid or if the enemy is stuck at a disconnected NavMesh seam
                 float movedDist = (transform.position - _lastRecordedPosition).magnitude;
                 _lastRecordedPosition = transform.position;
                 float actualSpeed = deltaTime > 0.0001f ? (movedDist / deltaTime) : moveSpeed;
@@ -375,11 +1001,10 @@ namespace GoldAndGore.Enemies
                     _stuckTimer += deltaTime;
                     if (_stuckTimer >= 0.30f)
                     {
-                        // Bridge across the disconnected NavMesh seam using direct ground-snapped movement
                         _stuckTimer = 0f;
                         _offMeshBridgeTimer = 0.65f;
                         _navAgent.enabled = false;
-                        MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: true);
+                        MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToFallback, flatFallbackDist, moveSpeed, deltaTime, snapToGround: true);
                         return;
                     }
                 }
@@ -388,15 +1013,14 @@ namespace GoldAndGore.Enemies
                     _stuckTimer = 0f;
                 }
 
-                // Face the NavMesh path steering direction smoothly while staying strictly upright
                 Vector3 desiredVel = _navAgent.desiredVelocity;
                 desiredVel.y = 0f;
-                Vector3 lookDir = desiredVel.sqrMagnitude > 0.04f ? desiredVel : flatToTarget;
+                Vector3 lookDir = desiredVel.sqrMagnitude > 0.04f ? desiredVel : flatToFallback;
                 RotateTowardsHorizontal(lookDir, deltaTime);
             }
-            else if (flatDistance > 0.001f)
+            else if (flatFallbackDist > 0.001f)
             {
-                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToTarget, flatDistance, moveSpeed, deltaTime, snapToGround: false);
+                MoveDirectlyWithObstacleAvoidanceAndGroundSnap(flatToFallback, flatFallbackDist, moveSpeed, deltaTime, snapToGround: false);
             }
         }
 
@@ -413,9 +1037,16 @@ namespace GoldAndGore.Enemies
             }
 
             Vector3 desiredDir = flatToTarget / flatDistance;
-            Vector3 steeredDir = _enableObstacleAvoidance
-                ? ComputeObstacleAvoidanceDirection(desiredDir)
-                : desiredDir;
+            Vector3 steeredDir = desiredDir;
+            if (_enableObstacleAvoidance)
+            {
+                if (_avoidanceCacheTimer <= 0f)
+                {
+                    _cachedSteeredDir = ComputeObstacleAvoidanceDirection(desiredDir);
+                    _avoidanceCacheTimer = ObstacleAvoidanceCacheInterval;
+                }
+                steeredDir = _cachedSteeredDir;
+            }
 
             _smoothedMoveDirection = Vector3.Slerp(
                 _smoothedMoveDirection,
@@ -533,18 +1164,12 @@ namespace GoldAndGore.Enemies
                 return false;
             }
 
-            if (hit.collider == null)
+            if (hit.collider == null || hit.collider.transform.root == selfRoot)
             {
                 return false;
             }
 
-            if (hit.collider.transform.root == selfRoot)
-            {
-                return false;
-            }
-
-            IDamageable hitDamageable = hit.collider.GetComponentInParent<IDamageable>();
-            if (hitDamageable != null && ReferenceEquals(hitDamageable, _targetDamageable))
+            if (_targetTransform != null && hit.collider.transform.root == _targetTransform.root)
             {
                 return false;
             }
@@ -586,41 +1211,10 @@ namespace GoldAndGore.Enemies
                 if (toTarget.magnitude <= _definition.AttackRange)
                 {
                     _hasDealtDamageThisSwing = true;
-
-                    // Check if the player target is actively parrying this blow
-                    if (_targetWeaponController == null && _targetTransform != null)
+                    if (ResolveStandardOrParriedMeleeStrike(toTarget, bonusDamageMultiplier: 1f))
                     {
-                        _targetWeaponController = _targetTransform.GetComponentInParent<MeleeWeaponController>();
-                    }
-
-                    if (_targetWeaponController != null && _targetWeaponController.TryParryIncomingAttack(this))
-                    {
-                        // Parried! Deal 0 damage, stun this enemy, and knock back slightly
-                        ApplyStun(_targetWeaponController.ParryStunDurationSeconds);
-                        if (toTarget.sqrMagnitude > 0.001f)
-                        {
-                            Vector3 pushBack = (-toTarget.normalized) * 0.65f;
-                            if (CanUseNavAgent())
-                            {
-                                _navAgent.Move(pushBack);
-                            }
-                            else
-                            {
-                                transform.position += pushBack;
-                            }
-                        }
-
                         return;
                     }
-
-                    DamageResult hitResult = _damageCalculator.ResolveAttack(
-                        attackerStats: _stats,
-                        target: _targetDamageable,
-                        attackerHealth: _health,
-                        weaponModifier: WeaponAttackModifier.Default,
-                        attackerSource: this);
-
-                    PlayerHitByEnemy?.Invoke(this, hitResult);
                 }
             }
 
@@ -635,6 +1229,47 @@ namespace GoldAndGore.Enemies
             }
         }
 
+        private bool ResolveStandardOrParriedMeleeStrike(Vector3 toTarget, float bonusDamageMultiplier)
+        {
+            if (_targetWeaponController == null && _targetTransform != null)
+            {
+                _targetWeaponController = _targetTransform.GetComponentInParent<MeleeWeaponController>();
+            }
+
+            if (_targetWeaponController != null && _targetWeaponController.TryParryIncomingAttack(this))
+            {
+                ApplyStun(_targetWeaponController.ParryStunDurationSeconds);
+                if (toTarget.sqrMagnitude > 0.001f)
+                {
+                    Vector3 pushBack = (-toTarget.normalized) * 0.65f;
+                    if (CanUseNavAgent())
+                    {
+                        _navAgent.Move(pushBack);
+                    }
+                    else
+                    {
+                        transform.position += pushBack;
+                    }
+                }
+
+                return true;
+            }
+
+            WeaponAttackModifier mod = Mathf.Approximately(bonusDamageMultiplier, 1f)
+                ? WeaponAttackModifier.Default
+                : new WeaponAttackModifier(0f, bonusDamageMultiplier);
+
+            DamageResult hitResult = _damageCalculator.ResolveAttack(
+                attackerStats: _stats,
+                target: _targetDamageable,
+                attackerHealth: _health,
+                weaponModifier: mod,
+                attackerSource: this);
+
+            PlayerHitByEnemy?.Invoke(this, hitResult);
+            return false;
+        }
+
         private void TickAttackRecoverState(float deltaTime)
         {
             float attackSpeed = Mathf.Max(0.1f, _stats.GetValue(StatType.AttackSpeed));
@@ -645,6 +1280,9 @@ namespace GoldAndGore.Enemies
             {
                 _stateTimer = 0f;
                 _hasDealtDamageThisSwing = false;
+                _justFinishedAttack = true;
+                // Release attack token on recovery so another encircling enemy gets a turn
+                _combatDirector?.ReleaseAttackToken(this);
                 _currentState = EnemyAIState.Move;
             }
         }
@@ -665,8 +1303,14 @@ namespace GoldAndGore.Enemies
                 _definition.TurnSpeedDegreesPerSecond * deltaTime);
         }
 
+        private void OnHealthDamaged(float damageAmount, object source)
+        {
+            _threatTable.RecordDamageThreat(source, damageAmount);
+        }
+
         private void OnHealthDied(object killer)
         {
+            _combatDirector?.UnregisterEnemy(this);
             StopNavigation();
             _hasDealtDamageThisSwing = false;
             _currentState = EnemyAIState.Dead;
@@ -681,7 +1325,11 @@ namespace GoldAndGore.Enemies
             if (_goldWallet != null && _scaledGoldReward > 0)
             {
                 float goldMultiplier = 1f;
-                if (_targetDamageable is HealthComponent targetHealth && targetHealth.StatProvider != null)
+                if (_primaryPlayerDamageable is HealthComponent primaryHealth && primaryHealth.StatProvider != null)
+                {
+                    goldMultiplier = Mathf.Max(0.1f, primaryHealth.StatProvider.GetValue(StatType.GoldMultiplier));
+                }
+                else if (_targetDamageable is HealthComponent targetHealth && targetHealth.StatProvider != null)
                 {
                     goldMultiplier = Mathf.Max(0.1f, targetHealth.StatProvider.GetValue(StatType.GoldMultiplier));
                 }

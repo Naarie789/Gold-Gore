@@ -223,11 +223,11 @@ namespace GoldAndGore.Editor
                 ? SnapPositionToGround(ArenaRunBootstrapper.DefaultVillageEntrancePosition, 0.05f)
                 : SnapPositionToGround(new Vector3(0f, 0f, 0f), 0.05f);
 
-            Vector3 tableTargetPos = hasExistingMapEnvironment
-                ? SnapPositionToGround(ArenaRunBootstrapper.DefaultGamblingTablePosition, 0f)
+            Vector3 courtyardFocalPos = hasExistingMapEnvironment
+                ? SnapPositionToGround(ArenaRunBootstrapper.DefaultVillageCourtyardFocalPosition, 0f)
                 : SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
 
-            // Gambling Table prop scaled to 0.4 in the open village entrance courtyard + Gambling Dice prop on top
+            // Gambling Table prop scaled to 0.4 placed indoors inside the Slavica Guild/Tavern Hall ground floor
             GameObject tableInstance = GameObject.Find("Arena_GamblingTableProp");
             if (tableInstance == null)
             {
@@ -242,7 +242,17 @@ namespace GoldAndGore.Editor
             if (tableInstance != null)
             {
                 tableInstance.transform.localScale = new Vector3(0.4f, 0.4f, 0.4f);
-                tableInstance.transform.position = tableTargetPos;
+                if (hasExistingMapEnvironment)
+                {
+                    Vector3 indoorAnchor = ArenaRunBootstrapper.ResolveIndoorGamblingTableAnchor();
+                    tableInstance.transform.position = indoorAnchor;
+                    tableInstance.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
+                    ArenaRunBootstrapper.SnapPropBottomFlushToIndoorFloor(tableInstance.transform, indoorAnchor);
+                }
+                else
+                {
+                    tableInstance.transform.position = SnapPositionToGround(new Vector3(0f, 0f, 4.5f), 0f);
+                }
 
                 GameObject diceInstance = GameObject.Find("Arena_GamblingDiceProp");
                 if (diceInstance == null)
@@ -258,7 +268,7 @@ namespace GoldAndGore.Editor
                 if (diceInstance != null)
                 {
                     diceInstance.transform.localScale = new Vector3(0.18f, 0.18f, 0.18f);
-                    diceInstance.transform.position = tableInstance.transform.position + new Vector3(0.18f, 0.42f, -0.12f);
+                    ArenaRunBootstrapper.PlaceDiceFlushOnTableTop(diceInstance.transform, tableInstance.transform);
                 }
             }
 
@@ -330,11 +340,11 @@ namespace GoldAndGore.Editor
             }
 
             playerActor.transform.position = playerBasePos;
-            Vector3 lookToTable = tableTargetPos - playerBasePos;
-            lookToTable.y = 0f;
-            if (lookToTable.sqrMagnitude > 0.25f)
+            Vector3 lookToCourtyard = courtyardFocalPos - playerBasePos;
+            lookToCourtyard.y = 0f;
+            if (lookToCourtyard.sqrMagnitude > 0.25f)
             {
-                playerActor.transform.rotation = Quaternion.LookRotation(lookToTable.normalized, Vector3.up);
+                playerActor.transform.rotation = Quaternion.LookRotation(lookToCourtyard.normalized, Vector3.up);
             }
 
             // Attach Scene Camera (even if untagged/orthographic as in Slavica Free 2022 Version) to Rio's FirstPersonCameraPivot
@@ -433,19 +443,41 @@ namespace GoldAndGore.Editor
             AssignPrivateReference(bootstrapper, "_allyVisualTexture", allyTexture);
             AssignPrivateArray(bootstrapper, "_enemySpawnPoints", spawnTransforms);
 
-            // Bake NavMeshSurface centered around the village entrance courtyard
-            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(tableTargetPos, forceRebuild: true);
+            // Bake NavMeshSurface covering the village entrance, courtyard, cobble road, and indoor Guild Hall
+            Vector3 navCenter = hasExistingMapEnvironment ? new Vector3(10f, 0f, -14f) : playerBasePos;
+            ArenaNavMeshBuilder.EnsureArenaNavMeshBuilt(navCenter, forceRebuild: true);
         }
 
         private static Vector3 SnapPositionToGround(Vector3 position, float heightOffset)
         {
-            Vector3 rayOrigin = new Vector3(position.x, position.y + 45f, position.z);
-            if (Physics.Raycast(rayOrigin, Vector3.down, out RaycastHit hit, 120f, ~0, QueryTriggerInteraction.Ignore))
+            // Cast from +4.5m above expected ground (not +45m, which hits roofs, gate archways, and tree canopies)
+            Vector3 rayOrigin = new Vector3(position.x, position.y + 4.5f, position.z);
+            RaycastHit[] hits = Physics.RaycastAll(rayOrigin, Vector3.down, 18f, ~0, QueryTriggerInteraction.Ignore);
+            float bestY = float.MinValue;
+            bool found = false;
+            for (int i = 0; i < hits.Length; i++)
             {
-                if (hit.normal.y >= 0.45f)
+                RaycastHit hit = hits[i];
+                if (hit.collider == null || hit.normal.y < 0.55f) continue;
+                string objName = hit.collider.gameObject.name;
+                if (objName.IndexOf("Roof", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Tree", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Gate", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    objName.IndexOf("Tover", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    return hit.point + new Vector3(0f, heightOffset, 0f);
+                    continue;
                 }
+
+                if (hit.point.y > bestY)
+                {
+                    bestY = hit.point.y;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                return new Vector3(position.x, bestY + heightOffset, position.z);
             }
 
             return new Vector3(position.x, heightOffset, position.z);

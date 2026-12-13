@@ -4,6 +4,7 @@ using GoldAndGore.Combat;
 using GoldAndGore.Core;
 using GoldAndGore.Economy;
 using GoldAndGore.Enemies;
+using GoldAndGore.Enemies.AI;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -40,8 +41,10 @@ namespace GoldAndGore.Waves
         private readonly Queue<EnemyDefinition> _pendingSpawns = new Queue<EnemyDefinition>(256);
         private readonly HashSet<EnemyActor> _activeLivingEnemies = new HashSet<EnemyActor>();
         private readonly List<EnemyActor> _cleanupBuffer = new List<EnemyActor>(64);
+        private NavMeshPath _reusableSpawnVerifyPath;
 
         private EnemyPool _enemyPool;
+        private EnemyCombatDirector _combatDirector;
         private IDamageable _playerDamageable;
         private IGoldWallet _goldWallet;
         private IRandomSource _random;
@@ -70,6 +73,7 @@ namespace GoldAndGore.Waves
         public int TotalWaveEnemiesScheduled => _totalWaveEnemiesScheduled;
         public int KilledThisWaveCount => _killedThisWaveCount;
         public EnemyWaveScaleMultipliers CurrentWaveScaling => _currentWaveScaling;
+        public EnemyCombatDirector CombatDirector => _combatDirector;
 
         public event Action<int, WaveProgressionState> WaveStateChanged;
         public event Action<int, int> WaveStarted;
@@ -99,7 +103,8 @@ namespace GoldAndGore.Waves
             EnemyPool enemyPool = null,
             IRandomSource randomSource = null,
             EnemyDefinition fallbackEnemyDefinition = null,
-            Transform[] spawnPoints = null)
+            Transform[] spawnPoints = null,
+            EnemyCombatDirector combatDirector = null)
         {
             _config = config != null ? config : (_config != null ? _config : WaveProgressionConfig.CreateRuntimeDefault(fallbackEnemyDefinition));
             _fallbackEnemyDefinition = fallbackEnemyDefinition != null
@@ -111,6 +116,7 @@ namespace GoldAndGore.Waves
             _goldWallet = goldWallet;
             _runStateController = runStateController != null ? runStateController : _runStateController;
             _enemyPool = enemyPool ?? new EnemyPool(transform);
+            _combatDirector = combatDirector;
             _random = randomSource ?? new SystemRandomSource();
             _damageCalculator = new DamageCalculator(_random);
 
@@ -214,6 +220,7 @@ namespace GoldAndGore.Waves
 
             DespawnAllActiveEnemies();
             _pendingSpawns.Clear();
+            _combatDirector?.ResetForNewWave(waveNumber);
 
             _waveGenerationId++;
             _currentWaveNumber = waveNumber;
@@ -339,7 +346,8 @@ namespace GoldAndGore.Waves
                 goldWallet: _goldWallet,
                 runStateProvider: _runStateController,
                 damageCalculator: _damageCalculator,
-                spawnGenerationId: _waveGenerationId);
+                spawnGenerationId: _waveGenerationId,
+                combatDirector: _combatDirector);
 
             enemy.ConfirmedDeath += OnEnemyConfirmedDeath;
             enemy.Despawned += OnEnemyDespawned;
@@ -520,10 +528,19 @@ namespace GoldAndGore.Waves
             rotation = toCenter.sqrMagnitude > 0.001f ? Quaternion.LookRotation(toCenter.normalized, Vector3.up) : Quaternion.identity;
         }
 
-        private static Vector3 SnapToValidGroundPosition(Vector3 candidate, Vector3 fallbackCenter)
+        private Vector3 SnapToValidGroundPosition(Vector3 candidate, Vector3 fallbackCenter)
         {
             bool hasPlayerNavMesh = NavMesh.SamplePosition(fallbackCenter, out NavMeshHit playerNavHit, 10f, NavMesh.AllAreas);
-            NavMeshPath verifyPath = hasPlayerNavMesh ? new NavMeshPath() : null;
+            NavMeshPath verifyPath = null;
+            if (hasPlayerNavMesh)
+            {
+                if (_reusableSpawnVerifyPath == null)
+                {
+                    _reusableSpawnVerifyPath = new NavMeshPath();
+                }
+
+                verifyPath = _reusableSpawnVerifyPath;
+            }
 
             // Probe candidate and angular alternatives to find a reachable NavMesh / ground position
             for (int attempt = 0; attempt < 8; attempt++)
